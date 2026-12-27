@@ -1,112 +1,98 @@
 import { create } from 'zustand';
 import { firestoreService } from '../firebase/firestore';
+import { countriesApi } from '../api/countriesApi';
+import { filterAndSortTours } from '../utils/search';
 
 export const useDestinationStore = create((set, get) => ({
-  destinations: [],
+  // Real-time Firestore collections
   tours: [],
   featuredTours: [],
-  loading: false,
-  error: null,
-  unsubscribe: null,
+  reviews: [],
+  toursLoading: true,
+  toursError: null,
 
-  // Fetch all destinations
-  fetchDestinations: async () => {
-    set({ loading: true });
-    try {
-      const data = await firestoreService.getAll('destinations');
-      set({ destinations: data, loading: false });
-    } catch (err) {
-      set({ error: err.message, loading: false });
-    }
-  },
+  // Real REST Countries global dataset
+  countries: [],
+  countriesLoading: false,
+  countriesError: null,
 
-  // Fetch all tours with real-time updates
+  _unsubTours: null,
+  _unsubReviews: null,
+
   subscribeToTours: () => {
-    const unsub = firestoreService.onSnapshot('tours', (data) => {
-      const featured = data.filter((t) => t.featured);
-      set({ tours: data, featuredTours: featured, loading: false });
-    });
-    set({ unsubscribe: unsub });
+    if (get()._unsubTours) return get()._unsubTours;
+    set({ toursLoading: true, toursError: null });
+
+    const unsub = firestoreService.onSnapshot(
+      'tours',
+      (data) => {
+        const featured = data.filter((t) => t.featured);
+        set({
+          tours: data,
+          featuredTours: featured.length > 0 ? featured : data.slice(0, 6),
+          toursLoading: false,
+          toursError: null,
+        });
+      },
+      (err) => {
+        set({ toursLoading: false, toursError: err?.message || 'Failed to load tours' });
+      }
+    );
+
+    set({ _unsubTours: unsub });
     return unsub;
   },
 
-  // Fetch tours once
-  fetchTours: async () => {
-    set({ loading: true });
+  subscribeToReviews: () => {
+    if (get()._unsubReviews) return get()._unsubReviews;
+
+    const unsub = firestoreService.onSnapshot(
+      'reviews',
+      (data) => {
+        const sorted = [...data].sort((a, b) => {
+          const ta = a.createdAt?.seconds || 0;
+          const tb = b.createdAt?.seconds || 0;
+          return tb - ta;
+        });
+        set({ reviews: sorted });
+      },
+      () => {
+        // Silently degrade if reviews collection has no docs or restricted
+      }
+    );
+
+    set({ _unsubReviews: unsub });
+    return unsub;
+  },
+
+  fetchCountries: async () => {
+    if (get().countries.length > 0 || get().countriesLoading) return;
+    set({ countriesLoading: true, countriesError: null });
     try {
-      const data = await firestoreService.getAll('tours');
-      const featured = data.filter((t) => t.featured);
-      set({ tours: data, featuredTours: featured, loading: false });
+      const data = await countriesApi.getAllCountries();
+      set({ countries: data, countriesLoading: false });
     } catch (err) {
-      set({ error: err.message, loading: false });
+      set({
+        countriesLoading: false,
+        countriesError: err?.message || 'Failed to fetch live country data',
+      });
     }
   },
 
-  // Get single tour
   getTourById: async (id) => {
+    const cached = get().tours.find((t) => t.id === id);
+    if (cached) return cached;
     return await firestoreService.getById('tours', id);
   },
 
-  // Search & filter
   searchTours: (filters) => {
-    const { tours } = get();
-    let filtered = [...tours];
-
-    if (filters.location) {
-      const loc = filters.location.toLowerCase();
-      filtered = filtered.filter(
-        (t) =>
-          t.location?.toLowerCase().includes(loc) ||
-          t.country?.toLowerCase().includes(loc) ||
-          t.city?.toLowerCase().includes(loc) ||
-          t.title?.toLowerCase().includes(loc)
-      );
-    }
-
-    if (filters.minPrice !== undefined) {
-      filtered = filtered.filter((t) => (t.afterDiscount || t.price) >= filters.minPrice);
-    }
-    if (filters.maxPrice !== undefined) {
-      filtered = filtered.filter((t) => (t.afterDiscount || t.price) <= filters.maxPrice);
-    }
-
-    if (filters.checkIn && filters.checkOut) {
-      // Filter by availability dates
-      filtered = filtered.filter((t) => t.seatsLeft > 0);
-    }
-
-    if (filters.rating) {
-      filtered = filtered.filter((t) => t.rating >= filters.rating);
-    }
-
-    if (filters.category) {
-      filtered = filtered.filter((t) => t.category === filters.category);
-    }
-
-    if (filters.sortBy) {
-      switch (filters.sortBy) {
-        case 'price-low':
-          filtered.sort((a, b) => (a.afterDiscount || a.price) - (b.afterDiscount || b.price));
-          break;
-        case 'price-high':
-          filtered.sort((a, b) => (b.afterDiscount || b.price) - (a.afterDiscount || a.price));
-          break;
-        case 'rating':
-          filtered.sort((a, b) => b.rating - a.rating);
-          break;
-        case 'popular':
-          filtered.sort((a, b) => b.reviews - a.reviews);
-          break;
-        default:
-          break;
-      }
-    }
-
-    return filtered;
+    return filterAndSortTours(get().tours, filters);
   },
 
   cleanup: () => {
-    const { unsubscribe } = get();
-    if (unsubscribe) unsubscribe();
+    const { _unsubTours, _unsubReviews } = get();
+    if (_unsubTours) _unsubTours();
+    if (_unsubReviews) _unsubReviews();
+    set({ _unsubTours: null, _unsubReviews: null });
   },
 }));

@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
-import { initializeFirestore } from 'firebase/firestore';
+import { initializeFirestore, getFirestore } from 'firebase/firestore';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -11,12 +11,16 @@ const firebaseConfig = {
   appId: import.meta.env.VITE_FIREBASE_APP_ID,
 };
 
+if (import.meta.env.DEV && !firebaseConfig.projectId) {
+  console.warn('Firebase environment variables are missing. Check .env.local against .env.example.');
+}
+
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 
-// استخدام إعدادات مستقرة للـ Localhost
-export const db = initializeFirestore(app, {
-  experimentalForceLongPolling: true,
-});
+// Use auto-detect long polling in dev for unstable local proxies, and default WebSockets in production
+export const db = import.meta.env.DEV
+  ? initializeFirestore(app, { experimentalAutoDetectLongPolling: true })
+  : getFirestore(app);
 
 export default app;

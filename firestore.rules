@@ -1,0 +1,1248 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures in
+// Cloud Firestore (Standard edition) for the Sonny Travel Enterprise CRS:
+//
+// Collection: users
+// Document ID: {userId} (matches Firebase Auth UID)
+// Fields:
+//   - uid: string (required, immutable, must equal {userId} and auth UID)
+//   - name: string (required, 1..100 chars)
+//   - email: string (required, immutable for non-admins, valid email, 3..200 chars)
+//   - role: string (required, enum ['user', 'admin'], immutable for non-admins; 'user' on self-create)
+//   - wishlist: list (required, max 200 tour ID strings)
+//   - createdAt: timestamp (required on create, server timestamp, immutable once set)
+//   - updatedAt: timestamp (required, server timestamp)
+//
+// Subcollection: users/{userId}/travelers
+// Document ID: {travelerId}
+// Fields:
+//   - fullName: string (required, 2..120 chars)
+//   - type: string (required, enum ['adult', 'child', 'infant'])
+//   - passportOrId: string (optional, 0..60 chars)
+//   - dietary: string (optional, 0..160 chars)
+//   - emergencyContact: string (optional, 0..160 chars)
+//   - createdAt: timestamp (optional, server timestamp, immutable once set)
+//   - updatedAt: timestamp (required, server timestamp)
+//
+// Collection: tours
+// Document ID: {tourId}
+// Fields:
+//   - id: string (optional legacy field, immutable on update, 1..128 chars)
+//   - title: string (required, 1..200 chars)
+//   - location: string (required, 1..200 chars)
+//   - country: string (required, 1..120 chars)
+//   - city: string (optional, 0..120 chars)
+//   - continent: string (required, enum ['Europe', 'Asia', 'Africa', 'North America', 'South America', 'Oceania'])
+//   - category: string (required, enum ['Cultural', 'Adventure', 'Beach', 'Luxury', 'Wellness'])
+//   - cancellationPolicy: string (optional, enum ['flexible', 'moderate', 'strict'])
+//   - price: number (required, > 0 && <= 1000000)
+//   - afterDiscount: number | null (optional, null or > 0 && < price)
+//   - duration: string (optional, 0..100 chars)
+//   - description: string (optional, 0..5000 chars)
+//   - image: string (optional, empty string or valid http/https URL <= 2000 chars)
+//   - rating: number (optional, 0..5)
+//   - reviews: int (optional, 0..1000000)
+//   - seatsLeft: int (required, 0..totalSeats)
+//   - totalSeats: int (required, 1..10000)
+//   - featured: bool (optional)
+//   - includes: list (optional, max 50 items)
+//   - itinerary: list (optional, max 50 items)
+//   - gallery: list (optional, max 30 items)
+//   - createdAt: timestamp (required on create, server timestamp)
+//   - updatedAt: timestamp (required, server timestamp)
+//
+// Collection: departures
+// Document ID: {departureId}
+// Fields:
+//   - tourId: string (required, 1..128 chars)
+//   - tourTitle: string (required, 0..200 chars)
+//   - startDate: string (required, ISO-8601 date string)
+//   - endDate: string (required, ISO-8601 date string)
+//   - guideName: string (required, 0..100 chars)
+//   - meetingPoint: string (required, 0..250 chars)
+//   - priceMultiplier: number (required, 0.5..3.0)
+//   - totalCapacity: int (required, 1..200)
+//   - bookedSeats: int (required, 0..totalCapacity)
+//   - heldSeats: int (required, 0..totalCapacity, bookedSeats + heldSeats <= totalCapacity)
+//   - status: string (required, enum ['open', 'limited', 'sold_out', 'cancelled'])
+//   - createdAt: timestamp (required on create, server timestamp)
+//   - updatedAt: timestamp (required, server timestamp)
+//
+// Collection: holds
+// Document ID: {holdId} (auto-generated)
+// Fields:
+//   - tourId: string (required, immutable, 1..128 chars)
+//   - departureId: string | null (required, immutable, null or 1..128 chars)
+//   - userId: string (required, immutable, matches auth UID on create)
+//   - seats: int (required, immutable, 1..50)
+//   - status: string (required, enum ['active', 'released', 'converted', 'expired']; 'active' on create)
+//   - expiresAt: string (required, immutable, ISO-8601 date string)
+//   - expiresAtMs: number (required, immutable, > 0)
+//   - createdAt: timestamp (required, immutable, server timestamp)
+//   - updatedAt: timestamp (required, server timestamp)
+//
+// Collection: promoCodes
+// Document ID: {code} (normalized uppercase 3..32 chars)
+// Fields:
+//   - code: string (required, immutable, matches document ID and ^[A-Z0-9_-]{3,32}$)
+//   - type: string (required, enum ['percent', 'fixed'])
+//   - value: number (required, > 0; <= 90 for percent, <= 50000 for fixed)
+//   - minOrderUsd: number (required, >= 0 && <= 1000000)
+//   - maxUses: int (required, 1..1000000)
+//   - usedCount: int (required, 0..1000000; non-admin increment bounded by maxUses)
+//   - active: bool (required)
+//   - expiresAt: string | timestamp | null (optional)
+//   - description: string (optional, 0..250 chars)
+//   - createdAt: timestamp (required on create, server timestamp)
+//   - updatedAt: timestamp (required, server timestamp)
+//
+// Collection: bookings
+// Document ID: {bookingId} (auto-generated)
+// Fields:
+//   - tourId: string (required, immutable, 1..128 chars, references existing tour)
+//   - userId: string (required, immutable, matches auth UID on create)
+//   - guests: int (required, immutable, 1..50, seated guest count)
+//   - totalTravelers: int (optional, guests..50)
+//   - guestBreakdown: map (optional, { adults, children, infants })
+//   - checkIn: string (required, ISO-8601 date string, 10..40 chars; updatable on reschedule)
+//   - departureId: string | null (optional, null or 1..128 chars; updatable on reschedule)
+//   - holdId: string | null (optional, null or 1..128 chars)
+//   - packageTier: string (optional, enum ['standard', 'deluxe', 'private'])
+//   - selectedAddOns: list (optional, max 20 add-on line items)
+//   - promoCode: string | null (optional, null or 3..32 uppercase promo code)
+//   - promoDiscount: number (optional, >= 0)
+//   - passengers: list (optional, max 50 passenger manifest items)
+//   - pickupLocation: string (optional, 0..220 chars)
+//   - specialRequests: string (optional, 0..1000 chars)
+//   - cancellationPolicySnapshot: map (optional, immutable policy snapshot)
+//   - checkInToken: string (optional, ^CHK-[A-Za-z0-9_-]{4,76}$)
+//   - pricing: map (required, immutable, verified against tour/departure/promo on create)
+//   - tourTitle: string (required, immutable, 1..200 chars)
+//   - tourImage: string (required, immutable, '' or valid URL <= 2000 chars)
+//   - tourDuration: string (optional, 0..100 chars)
+//   - tourLocation: string (required, immutable, 1..250 chars)
+//   - status: string (required, enum ['confirmed', 'checked_in', 'completed', 'no_show', 'cancelled'])
+//   - bookingRef: string (required, immutable, matches ^ST-[A-Z0-9]{2,30}$)
+//   - rescheduleCount: int (optional, 0..20)
+//   - rescheduledAt: timestamp (forbidden on create; optional on update)
+//   - checkedInAt: timestamp (forbidden on create; admin-only on update)
+//   - checkedInBy: string (forbidden on create; admin-only on update)
+//   - paymentStatus: string (required on create, immutable, must equal 'paid')
+//   - paymentIntentId: string (required on create, immutable, matches ^pi_sim_[A-Za-z0-9_-]{6,64}$)
+//   - paymentBrand: string (required on create, immutable, enum ['Visa', 'Mastercard', 'Amex', 'Discover', 'Card'])
+//   - paymentLast4: string (required on create, immutable, matches ^\d{4}$)
+//   - paidAt: string (required on create, immutable, ISO-8601 date string)
+//   - cardholderName: string (required on create, immutable, 1..120 chars)
+//   - refundStatus: string (forbidden on create; optional on update, enum ['refunded', 'partial_refund', 'non_refundable'], only when cancelled)
+//   - refund: map (forbidden on create; optional on update, only when cancelled)
+//   - createdAt: timestamp (required, immutable, server timestamp)
+//   - updatedAt: timestamp (required, server timestamp)
+//   - cancelledAt: timestamp (forbidden on create; optional on update, only when cancelled)
+//
+// Collection: auditLogs
+// Document ID: {logId} (auto-generated, strictly append-only)
+// Fields:
+//   - action: string (required, 2..64 snake_case chars)
+//   - entityType: string (required, enum ['booking', 'tour', 'departure', 'promo', 'hold', 'user', 'review'])
+//   - entityId: string (required, 1..128 chars)
+//   - bookingRef: string (optional, 0..35 chars)
+//   - actorUid: string (required, must equal auth UID)
+//   - tourId: string | null (optional)
+//   - departureId: string | null (optional)
+//   - metadata: map (optional, allowlisted bounded fields)
+//   - createdAt: timestamp (required, server timestamp)
+//
+// Collection: reviews
+// Document ID: {reviewId} (auto-generated)
+// Fields:
+//   - tourId: string (required, immutable, 1..128 chars, references existing tour)
+//   - tourTitle: string (required, 1..200 chars)
+//   - userId: string (required, immutable, matches auth UID on create)
+//   - userName: string (required, 1..100 chars)
+//   - rating: int (required, 1..5)
+//   - comment: string (required, 3..1000 chars)
+//   - verifiedBooking: bool (optional)
+//   - subRatings: map | null (optional, keys ['guide', 'value', 'organization', 'hospitality'], each int 1..5)
+//   - createdAt: timestamp (required, immutable, server timestamp)
+//   - updatedAt: timestamp (required, server timestamp)
+//
+// Collection: messages
+// Document ID: {messageId} (auto-generated)
+// Fields:
+//   - name: string (required, immutable, 1..120 chars)
+//   - email: string (required, immutable, valid email, 3..200 chars)
+//   - subject: string (required, immutable, 1..200 chars)
+//   - message: string (required, immutable, 5..3000 chars)
+//   - read: bool (required, must be false on create; admin may update)
+//   - createdAt: timestamp (required, immutable, server timestamp)
+//   - updatedAt: timestamp (required, server timestamp)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        ('admin' in request.auth.token && request.auth.token.admin == true) ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'admin')
+      );
+    }
+
+    function isNum(val) {
+      return val is int || val is float;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidOptionalNullableString(data, field, minLen, maxLen) {
+      return !(field in data) || data[field] == null || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidDocId(id) {
+      return isValidString(id, 1, 128) && id.matches("^[^/]+$");
+    }
+
+    function isValidPromoCodeString(code) {
+      return isValidString(code, 3, 32) && code.matches("^[A-Z0-9_-]{3,32}$");
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 2000 &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidOptionalUrlOrEmpty(data, field) {
+      return !(field in data) ||
+        (data[field] is string && (data[field] == '' || isValidUrl(data[field])));
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 3 &&
+        email.size() <= 200 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.size() >= 10 &&
+        dateStr.size() <= 40 &&
+        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?(Z|[+-]\\d{2}:\\d{2})?$");
+    }
+
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
+    function isValidMap(mapVal, allowedKeys) {
+      return mapVal is map && mapVal.keys().hasOnly(allowedKeys);
+    }
+
+    function minVal(a, b) {
+      return a < b ? a : b;
+    }
+
+    function maxVal(a, b) {
+      return a > b ? a : b;
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidUser(data, userId) {
+      return hasOnlyAllowedFields(data, ['uid', 'name', 'email', 'role', 'wishlist', 'createdAt', 'updatedAt']) &&
+        hasRequiredFields(data, ['uid', 'name', 'email', 'role', 'wishlist', 'updatedAt']) &&
+        isValidDocId(data.uid) &&
+        data.uid == userId &&
+        isValidString(data.name, 1, 100) &&
+        isValidEmail(data.email) &&
+        data.role in ['user', 'admin'] &&
+        isValidList(data.wishlist, 200) &&
+        (data.wishlist.size() == 0 || (
+          isValidDocId(data.wishlist[0]) &&
+          isValidDocId(data.wishlist[data.wishlist.size() - 1])
+        )) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTraveler(data) {
+      return hasOnlyAllowedFields(data, [
+          'fullName', 'type', 'passportOrId', 'dietary',
+          'emergencyContact', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, ['fullName', 'type', 'updatedAt']) &&
+        isValidString(data.fullName, 2, 120) &&
+        data.type in ['adult', 'child', 'infant'] &&
+        isValidOptionalString(data, 'passportOrId', 0, 60) &&
+        isValidOptionalString(data, 'dietary', 0, 160) &&
+        isValidOptionalString(data, 'emergencyContact', 0, 160) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTour(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'title', 'location', 'country', 'city', 'continent', 'category',
+          'cancellationPolicy', 'price', 'afterDiscount', 'duration', 'description',
+          'image', 'rating', 'reviews', 'seatsLeft', 'totalSeats', 'featured',
+          'includes', 'itinerary', 'gallery', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'title', 'location', 'country', 'continent', 'category',
+          'price', 'seatsLeft', 'totalSeats', 'updatedAt'
+        ]) &&
+        isValidOptionalString(data, 'id', 1, 128) &&
+        isValidString(data.title, 1, 200) &&
+        isValidString(data.location, 1, 200) &&
+        isValidString(data.country, 1, 120) &&
+        isValidOptionalString(data, 'city', 0, 120) &&
+        data.continent in ['Europe', 'Asia', 'Africa', 'North America', 'South America', 'Oceania'] &&
+        data.category in ['Cultural', 'Adventure', 'Beach', 'Luxury', 'Wellness'] &&
+        (!('cancellationPolicy' in data) || data.cancellationPolicy in ['flexible', 'moderate', 'strict']) &&
+        isNum(data.price) && float(data.price) > 0.0 && float(data.price) <= 1000000.0 &&
+        (!('afterDiscount' in data) || data.afterDiscount == null || (
+          isNum(data.afterDiscount) &&
+          float(data.afterDiscount) > 0.0 &&
+          float(data.afterDiscount) < float(data.price)
+        )) &&
+        isValidOptionalString(data, 'duration', 0, 100) &&
+        isValidOptionalString(data, 'description', 0, 5000) &&
+        isValidOptionalUrlOrEmpty(data, 'image') &&
+        (!('rating' in data) || (isNum(data.rating) && float(data.rating) >= 0.0 && float(data.rating) <= 5.0)) &&
+        (!('reviews' in data) || (data.reviews is int && data.reviews >= 0 && data.reviews <= 1000000)) &&
+        data.totalSeats is int && data.totalSeats >= 1 && data.totalSeats <= 10000 &&
+        data.seatsLeft is int && data.seatsLeft >= 0 && data.seatsLeft <= data.totalSeats &&
+        (!('featured' in data) || data.featured is bool) &&
+        (!('includes' in data) || isValidList(data.includes, 50)) &&
+        (!('itinerary' in data) || isValidList(data.itinerary, 50)) &&
+        (!('gallery' in data) || isValidList(data.gallery, 30)) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTourSeatUpdate() {
+      return isAuthenticated() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seatsLeft', 'updatedAt']) &&
+        'seatsLeft' in resource.data &&
+        'totalSeats' in resource.data &&
+        resource.data.seatsLeft is int &&
+        resource.data.totalSeats is int &&
+        request.resource.data.seatsLeft is int &&
+        request.resource.data.seatsLeft >= 0 &&
+        request.resource.data.seatsLeft <= resource.data.totalSeats &&
+        math.abs(request.resource.data.seatsLeft - resource.data.seatsLeft) <= 50 &&
+        request.resource.data.updatedAt == request.time;
+    }
+
+    function isValidDeparture(data) {
+      return hasOnlyAllowedFields(data, [
+          'tourId', 'tourTitle', 'startDate', 'endDate', 'guideName',
+          'meetingPoint', 'priceMultiplier', 'totalCapacity', 'bookedSeats',
+          'heldSeats', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'tourId', 'tourTitle', 'startDate', 'endDate', 'guideName',
+          'meetingPoint', 'priceMultiplier', 'totalCapacity', 'bookedSeats',
+          'heldSeats', 'status', 'updatedAt'
+        ]) &&
+        isValidDocId(data.tourId) &&
+        isValidString(data.tourTitle, 0, 200) &&
+        isValidDateString(data.startDate) &&
+        isValidDateString(data.endDate) &&
+        isValidString(data.guideName, 0, 100) &&
+        isValidString(data.meetingPoint, 0, 250) &&
+        isNum(data.priceMultiplier) && float(data.priceMultiplier) >= 0.5 && float(data.priceMultiplier) <= 3.0 &&
+        data.totalCapacity is int && data.totalCapacity >= 1 && data.totalCapacity <= 200 &&
+        data.bookedSeats is int && data.bookedSeats >= 0 && data.bookedSeats <= data.totalCapacity &&
+        data.heldSeats is int && data.heldSeats >= 0 && data.heldSeats <= data.totalCapacity &&
+        data.bookedSeats + data.heldSeats <= data.totalCapacity &&
+        data.status in ['open', 'limited', 'sold_out', 'cancelled'] &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDepartureSeatUpdate() {
+      return isAuthenticated() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'bookedSeats', 'heldSeats', 'status', 'updatedAt'
+        ]) &&
+        'totalCapacity' in resource.data && resource.data.totalCapacity is int &&
+        'bookedSeats' in resource.data && resource.data.bookedSeats is int &&
+        'heldSeats' in resource.data && resource.data.heldSeats is int &&
+        request.resource.data.bookedSeats is int &&
+        request.resource.data.heldSeats is int &&
+        request.resource.data.bookedSeats >= 0 &&
+        request.resource.data.heldSeats >= 0 &&
+        request.resource.data.bookedSeats + request.resource.data.heldSeats <= resource.data.totalCapacity &&
+        math.abs(request.resource.data.bookedSeats - resource.data.bookedSeats) <= 50 &&
+        math.abs(request.resource.data.heldSeats - resource.data.heldSeats) <= 50 &&
+        (resource.data.status == 'cancelled'
+          ? request.resource.data.status == 'cancelled'
+          : request.resource.data.status in ['open', 'limited', 'sold_out']) &&
+        request.resource.data.updatedAt == request.time;
+    }
+
+    function isValidHold(data) {
+      return hasOnlyAllowedFields(data, [
+          'tourId', 'departureId', 'userId', 'seats', 'status',
+          'expiresAt', 'expiresAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'tourId', 'departureId', 'userId', 'seats', 'status',
+          'expiresAt', 'expiresAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidDocId(data.tourId) &&
+        (data.departureId == null || isValidDocId(data.departureId)) &&
+        isValidDocId(data.userId) &&
+        data.seats is int && data.seats >= 1 && data.seats <= 50 &&
+        data.status in ['active', 'released', 'converted', 'expired'] &&
+        isValidDateString(data.expiresAt) &&
+        isNum(data.expiresAtMs) && float(data.expiresAtMs) > 0.0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPromoCode(data, codeId) {
+      return hasOnlyAllowedFields(data, [
+          'code', 'type', 'value', 'minOrderUsd', 'maxUses', 'usedCount',
+          'active', 'expiresAt', 'description', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'code', 'type', 'value', 'minOrderUsd', 'maxUses',
+          'usedCount', 'active', 'updatedAt'
+        ]) &&
+        isValidPromoCodeString(data.code) &&
+        data.code == codeId &&
+        data.type in ['percent', 'fixed'] &&
+        isNum(data.value) && float(data.value) > 0.0 &&
+        (data.type == 'percent' ? float(data.value) <= 90.0 : float(data.value) <= 50000.0) &&
+        isNum(data.minOrderUsd) && float(data.minOrderUsd) >= 0.0 && float(data.minOrderUsd) <= 1000000.0 &&
+        data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 1000000 &&
+        data.usedCount is int && data.usedCount >= 0 && data.usedCount <= 1000000 &&
+        data.active is bool &&
+        (!('expiresAt' in data) || data.expiresAt == null || isValidDateString(data.expiresAt) || data.expiresAt is timestamp) &&
+        isValidOptionalString(data, 'description', 0, 250) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPromoRedemptionUpdate() {
+      return isAuthenticated() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedCount', 'updatedAt']) &&
+        resource.data.active == true &&
+        'usedCount' in resource.data && resource.data.usedCount is int &&
+        'maxUses' in resource.data && resource.data.maxUses is int &&
+        request.resource.data.usedCount is int &&
+        request.resource.data.usedCount == resource.data.usedCount + 1 &&
+        request.resource.data.usedCount <= resource.data.maxUses &&
+        request.resource.data.updatedAt == request.time;
+    }
+
+    function isValidGuestBreakdown(breakdown, guests) {
+      return isValidMap(breakdown, ['adults', 'children', 'infants']) &&
+        breakdown.keys().hasAll(['adults', 'children', 'infants']) &&
+        breakdown.adults is int && breakdown.adults >= 0 && breakdown.adults <= 50 &&
+        breakdown.children is int && breakdown.children >= 0 && breakdown.children <= 50 &&
+        breakdown.infants is int && breakdown.infants >= 0 && breakdown.infants <= 50 &&
+        breakdown.adults + breakdown.children == guests &&
+        breakdown.adults + breakdown.children + breakdown.infants <= 50;
+    }
+
+    function isValidAddOnItem(item) {
+      return isValidMap(item, ['id', 'label', 'pricingMode', 'unitPrice', 'quantity', 'total']) &&
+        item.keys().hasAll(['id', 'label', 'pricingMode', 'unitPrice', 'quantity', 'total']) &&
+        isValidString(item.id, 1, 60) &&
+        isValidString(item.label, 1, 150) &&
+        item.pricingMode in ['flat', 'per_traveler'] &&
+        isNum(item.unitPrice) && float(item.unitPrice) >= 0.0 && float(item.unitPrice) <= 100000.0 &&
+        item.quantity is int && item.quantity >= 1 && item.quantity <= 50 &&
+        isNum(item.total) && float(item.total) >= 0.0 && float(item.total) <= 5000000.0;
+    }
+
+    function isValidPassengerItem(p) {
+      return isValidMap(p, ['fullName', 'type', 'passportOrId', 'dietary', 'pickupHotel']) &&
+        p.keys().hasAll(['fullName', 'type']) &&
+        isValidString(p.fullName, 0, 120) &&
+        p.type in ['adult', 'child', 'infant'] &&
+        isValidOptionalString(p, 'passportOrId', 0, 60) &&
+        isValidOptionalString(p, 'dietary', 0, 160) &&
+        isValidOptionalString(p, 'pickupHotel', 0, 180);
+    }
+
+    function isValidCancellationSnapshot(snap) {
+      return isValidMap(snap, ['policyType', 'policyLabel', 'shortDescription', 'freeCancelDeadlineIso']) &&
+        snap.keys().hasAll(['policyType', 'policyLabel']) &&
+        snap.policyType in ['flexible', 'moderate', 'strict'] &&
+        isValidString(snap.policyLabel, 1, 100) &&
+        isValidOptionalString(snap, 'shortDescription', 0, 300) &&
+        (!('freeCancelDeadlineIso' in snap) || snap.freeCancelDeadlineIso == null || isValidDateString(snap.freeCancelDeadlineIso));
+    }
+
+    function isValidRefundRecord(refund) {
+      return isValidMap(refund, ['amount', 'penalty', 'percent', 'refundId', 'policyType', 'tierLabel']) &&
+        refund.keys().hasAll(['amount', 'penalty', 'percent', 'policyType']) &&
+        isNum(refund.amount) && float(refund.amount) >= 0.0 && float(refund.amount) <= 60000000.0 &&
+        isNum(refund.penalty) && float(refund.penalty) >= 0.0 && float(refund.penalty) <= 60000000.0 &&
+        isNum(refund.percent) && float(refund.percent) >= 0.0 && float(refund.percent) <= 100.0 &&
+        (!('refundId' in refund) || refund.refundId == null || isValidString(refund.refundId, 1, 100)) &&
+        refund.policyType in ['flexible', 'moderate', 'strict'] &&
+        isValidOptionalString(refund, 'tierLabel', 0, 120);
+    }
+
+    function isValidBookingPricing(pricing, guests) {
+      return isValidMap(pricing, [
+          'basePrice', 'subtotal', 'tax', 'serviceFee',
+          'total', 'savings', 'taxRate', 'guests',
+          'childUnitPrice', 'packageTier', 'packageMultiplier', 'departureMultiplier',
+          'guestBreakdown', 'totalTravelers', 'adultsSubtotal', 'childrenSubtotal',
+          'fareSubtotal', 'addOns', 'addOnsTotal', 'promoCode', 'promoDiscount',
+          'subtotalAfterPromo'
+        ]) &&
+        pricing.keys().hasAll([
+          'basePrice', 'subtotal', 'tax', 'serviceFee',
+          'total', 'savings', 'taxRate', 'guests'
+        ]) &&
+        isNum(pricing.basePrice) && float(pricing.basePrice) > 0.0 && float(pricing.basePrice) <= 1000000.0 &&
+        isNum(pricing.subtotal) && float(pricing.subtotal) > 0.0 && float(pricing.subtotal) <= 50000000.0 &&
+        isNum(pricing.tax) && float(pricing.tax) >= 0.0 && float(pricing.tax) <= 10000000.0 &&
+        isNum(pricing.serviceFee) && float(pricing.serviceFee) >= 0.0 && float(pricing.serviceFee) <= 10000.0 &&
+        isNum(pricing.total) && float(pricing.total) > 0.0 && float(pricing.total) <= 60000000.0 &&
+        isNum(pricing.savings) && float(pricing.savings) >= 0.0 && float(pricing.savings) <= 50000000.0 &&
+        isNum(pricing.taxRate) && float(pricing.taxRate) >= 0.0 && float(pricing.taxRate) <= 1.0 &&
+        pricing.guests is int && pricing.guests == guests &&
+        (!('childUnitPrice' in pricing) || (isNum(pricing.childUnitPrice) && float(pricing.childUnitPrice) >= 0.0 && float(pricing.childUnitPrice) <= 1000000.0)) &&
+        (!('packageTier' in pricing) || pricing.packageTier in ['standard', 'deluxe', 'private']) &&
+        (!('packageMultiplier' in pricing) || (isNum(pricing.packageMultiplier) && float(pricing.packageMultiplier) >= 1.0 && float(pricing.packageMultiplier) <= 3.0)) &&
+        (!('departureMultiplier' in pricing) || (isNum(pricing.departureMultiplier) && float(pricing.departureMultiplier) >= 0.5 && float(pricing.departureMultiplier) <= 3.0)) &&
+        (!('guestBreakdown' in pricing) || isValidGuestBreakdown(pricing.guestBreakdown, guests)) &&
+        (!('totalTravelers' in pricing) || (pricing.totalTravelers is int && pricing.totalTravelers >= guests && pricing.totalTravelers <= 50)) &&
+        (!('adultsSubtotal' in pricing) || (isNum(pricing.adultsSubtotal) && float(pricing.adultsSubtotal) >= 0.0 && float(pricing.adultsSubtotal) <= 50000000.0)) &&
+        (!('childrenSubtotal' in pricing) || (isNum(pricing.childrenSubtotal) && float(pricing.childrenSubtotal) >= 0.0 && float(pricing.childrenSubtotal) <= 50000000.0)) &&
+        (!('fareSubtotal' in pricing) || (isNum(pricing.fareSubtotal) && float(pricing.fareSubtotal) >= 0.0 && float(pricing.fareSubtotal) <= 50000000.0)) &&
+        (!('addOns' in pricing) || (
+          isValidList(pricing.addOns, 20) &&
+          (pricing.addOns.size() == 0 || (
+            isValidAddOnItem(pricing.addOns[0]) &&
+            isValidAddOnItem(pricing.addOns[pricing.addOns.size() - 1])
+          ))
+        )) &&
+        (!('addOnsTotal' in pricing) || (isNum(pricing.addOnsTotal) && float(pricing.addOnsTotal) >= 0.0 && float(pricing.addOnsTotal) <= 10000000.0)) &&
+        (!('promoCode' in pricing) || pricing.promoCode == null || isValidPromoCodeString(pricing.promoCode)) &&
+        (!('promoDiscount' in pricing) || (isNum(pricing.promoDiscount) && float(pricing.promoDiscount) >= 0.0 && float(pricing.promoDiscount) <= 50000000.0)) &&
+        (!('subtotalAfterPromo' in pricing) || (isNum(pricing.subtotalAfterPromo) && float(pricing.subtotalAfterPromo) >= 0.0 && float(pricing.subtotalAfterPromo) <= 50000000.0));
+    }
+
+    function isValidPaymentIntentId(intentId) {
+      return intentId is string &&
+        intentId.size() >= 13 &&
+        intentId.size() <= 71 &&
+        intentId.matches("^pi_sim_[A-Za-z0-9_-]{6,64}$");
+    }
+
+    function isValidPaymentBrand(brand) {
+      return brand is string &&
+        brand in ['Visa', 'Mastercard', 'Amex', 'Discover', 'Card'];
+    }
+
+    function isValidPaymentLast4(last4) {
+      return last4 is string &&
+        last4.size() == 4 &&
+        last4.matches("^\\d{4}$");
+    }
+
+    // Required on EVERY new booking create — strictly blocks unpaid or forged bookings.
+    function hasValidBookingPayment(data) {
+      return hasRequiredFields(data, [
+          'paymentStatus', 'paymentIntentId', 'paymentBrand',
+          'paymentLast4', 'paidAt', 'cardholderName'
+        ]) &&
+        data.paymentStatus == 'paid' &&
+        isValidPaymentIntentId(data.paymentIntentId) &&
+        isValidPaymentBrand(data.paymentBrand) &&
+        isValidPaymentLast4(data.paymentLast4) &&
+        isValidDateString(data.paidAt) &&
+        isValidString(data.cardholderName, 1, 120);
+    }
+
+    // Payment and CRS fields are strictly validated whenever present; payment is required
+    // on create via hasValidBookingPayment, optional-if-absent on update so legacy bookings
+    // can still be cancelled, rescheduled, or managed cleanly.
+    function isValidBooking(data) {
+      return hasOnlyAllowedFields(data, [
+          'tourId', 'userId', 'guests', 'totalTravelers', 'guestBreakdown',
+          'checkIn', 'departureId', 'holdId', 'packageTier', 'selectedAddOns',
+          'promoCode', 'promoDiscount', 'passengers', 'pickupLocation',
+          'specialRequests', 'cancellationPolicySnapshot', 'checkInToken',
+          'pricing', 'tourTitle', 'tourImage', 'tourDuration', 'tourLocation',
+          'status', 'bookingRef', 'rescheduleCount', 'rescheduledAt',
+          'checkedInAt', 'checkedInBy', 'createdAt', 'updatedAt', 'cancelledAt',
+          'paymentStatus', 'paymentIntentId', 'paymentBrand',
+          'paymentLast4', 'paidAt', 'cardholderName', 'refundStatus', 'refund'
+        ]) &&
+        hasRequiredFields(data, [
+          'tourId', 'userId', 'guests', 'checkIn', 'pricing',
+          'tourTitle', 'tourImage', 'tourLocation', 'status',
+          'bookingRef', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidDocId(data.tourId) &&
+        isValidDocId(data.userId) &&
+        data.guests is int && data.guests >= 1 && data.guests <= 50 &&
+        (!('totalTravelers' in data) || (data.totalTravelers is int && data.totalTravelers >= data.guests && data.totalTravelers <= 50)) &&
+        (!('guestBreakdown' in data) || isValidGuestBreakdown(data.guestBreakdown, data.guests)) &&
+        isValidDateString(data.checkIn) &&
+        (!('departureId' in data) || data.departureId == null || isValidDocId(data.departureId)) &&
+        (!('holdId' in data) || data.holdId == null || isValidDocId(data.holdId)) &&
+        (!('packageTier' in data) || data.packageTier in ['standard', 'deluxe', 'private']) &&
+        (!('selectedAddOns' in data) || (
+          isValidList(data.selectedAddOns, 20) &&
+          (data.selectedAddOns.size() == 0 || (
+            isValidAddOnItem(data.selectedAddOns[0]) &&
+            isValidAddOnItem(data.selectedAddOns[data.selectedAddOns.size() - 1])
+          ))
+        )) &&
+        (!('promoCode' in data) || data.promoCode == null || isValidPromoCodeString(data.promoCode)) &&
+        (!('promoDiscount' in data) || (isNum(data.promoDiscount) && float(data.promoDiscount) >= 0.0 && float(data.promoDiscount) <= 50000000.0)) &&
+        (!('passengers' in data) || (
+          isValidList(data.passengers, 50) &&
+          (data.passengers.size() == 0 || (
+            isValidPassengerItem(data.passengers[0]) &&
+            isValidPassengerItem(data.passengers[data.passengers.size() - 1])
+          ))
+        )) &&
+        isValidOptionalString(data, 'pickupLocation', 0, 220) &&
+        isValidOptionalString(data, 'specialRequests', 0, 1000) &&
+        (!('cancellationPolicySnapshot' in data) || isValidCancellationSnapshot(data.cancellationPolicySnapshot)) &&
+        (!('checkInToken' in data) || (isValidString(data.checkInToken, 8, 80) && data.checkInToken.matches("^CHK-[A-Za-z0-9_-]{4,76}$"))) &&
+        isValidBookingPricing(data.pricing, data.guests) &&
+        isValidString(data.tourTitle, 1, 200) &&
+        isValidOptionalUrlOrEmpty(data, 'tourImage') &&
+        isValidOptionalString(data, 'tourDuration', 0, 100) &&
+        isValidString(data.tourLocation, 1, 250) &&
+        data.status in ['confirmed', 'checked_in', 'completed', 'no_show', 'cancelled'] &&
+        isValidString(data.bookingRef, 5, 35) &&
+        data.bookingRef.matches("^ST-[A-Z0-9]{2,30}$") &&
+        (!('rescheduleCount' in data) || (data.rescheduleCount is int && data.rescheduleCount >= 0 && data.rescheduleCount <= 20)) &&
+        (!('rescheduledAt' in data) || data.rescheduledAt is timestamp) &&
+        (!('checkedInAt' in data) || data.checkedInAt is timestamp) &&
+        (!('checkedInBy' in data) || isValidDocId(data.checkedInBy)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        (!('cancelledAt' in data) || (data.cancelledAt is timestamp && data.status == 'cancelled')) &&
+        (!('paymentStatus' in data) || data.paymentStatus == 'paid') &&
+        (!('paymentIntentId' in data) || isValidPaymentIntentId(data.paymentIntentId)) &&
+        (!('paymentBrand' in data) || isValidPaymentBrand(data.paymentBrand)) &&
+        (!('paymentLast4' in data) || isValidPaymentLast4(data.paymentLast4)) &&
+        (!('paidAt' in data) || isValidDateString(data.paidAt)) &&
+        (!('cardholderName' in data) || isValidString(data.cardholderName, 1, 120)) &&
+        (!('refundStatus' in data) || (data.refundStatus in ['refunded', 'partial_refund', 'non_refundable'] && data.status == 'cancelled')) &&
+        (!('refund' in data) || (isValidRefundRecord(data.refund) && data.status == 'cancelled'));
+    }
+
+    function expectedTourUnitPrice(tour) {
+      return ('afterDiscount' in tour &&
+        tour.afterDiscount != null &&
+        isNum(tour.afterDiscount) &&
+        'price' in tour &&
+        isNum(tour.price) &&
+        float(tour.afterDiscount) > 0.0 &&
+        float(tour.afterDiscount) < float(tour.price))
+        ? float(tour.afterDiscount)
+        : (('price' in tour && isNum(tour.price)) ? float(tour.price) : 0.0);
+    }
+
+    function verifyTourBookingCreate(data) {
+      let tour = get(/databases/$(database)/documents/tours/$(data.tourId)).data;
+      let tourAfter = getAfter(/databases/$(database)/documents/tours/$(data.tourId)).data;
+      let tourPrice = ('price' in tour && isNum(tour.price)) ? float(tour.price) : 0.0;
+      let unitPrice = expectedTourUnitPrice(tour);
+      let promoDisc = ('promoDiscount' in data.pricing && isNum(data.pricing.promoDiscount))
+        ? float(data.pricing.promoDiscount)
+        : (('promoDiscount' in data && isNum(data.promoDiscount)) ? float(data.promoDiscount) : 0.0);
+      let expectedTaxableBase = maxVal(0.0, float(data.pricing.subtotal) - promoDisc);
+      let taxableBase = ('subtotalAfterPromo' in data.pricing && isNum(data.pricing.subtotalAfterPromo))
+        ? float(data.pricing.subtotalAfterPromo)
+        : expectedTaxableBase;
+      let expectedTax = taxableBase * 0.12;
+      let expectedTotal = taxableBase + float(data.pricing.tax) + 29.99;
+
+      return 'price' in tour && isNum(tour.price) && tourPrice > 0.0 &&
+        'seatsLeft' in tour && tour.seatsLeft is int &&
+        'seatsLeft' in tourAfter && tourAfter.seatsLeft is int &&
+        'title' in tour && tour.title is string &&
+        tour.seatsLeft >= data.guests &&
+        tourAfter.seatsLeft == tour.seatsLeft - data.guests &&
+        data.tourTitle == tour.title &&
+        float(data.pricing.basePrice) >= unitPrice * 0.45 &&
+        float(data.pricing.subtotal) >= float(data.pricing.basePrice) * float(data.guests) * 0.68 - 0.50 &&
+        math.abs(taxableBase - expectedTaxableBase) <= 0.05 &&
+        math.abs(float(data.pricing.taxRate) - 0.12) <= 0.0001 &&
+        math.abs(float(data.pricing.tax) - expectedTax) <= 0.05 &&
+        math.abs(float(data.pricing.serviceFee) - 29.99) <= 0.01 &&
+        math.abs(float(data.pricing.total) - expectedTotal) <= 0.05;
+    }
+
+    function matchesTourOnBookingCreate(data) {
+      return exists(/databases/$(database)/documents/tours/$(data.tourId)) &&
+        existsAfter(/databases/$(database)/documents/tours/$(data.tourId)) &&
+        verifyTourBookingCreate(data);
+    }
+
+    function verifyDepartureBookingCreate(data) {
+      let dep = get(/databases/$(database)/documents/departures/$(data.departureId)).data;
+      let depAfter = getAfter(/databases/$(database)/documents/departures/$(data.departureId)).data;
+      return 'bookedSeats' in dep && dep.bookedSeats is int &&
+        'bookedSeats' in depAfter && depAfter.bookedSeats is int &&
+        'heldSeats' in depAfter && depAfter.heldSeats is int &&
+        'totalCapacity' in dep && dep.totalCapacity is int &&
+        dep.status != 'cancelled' &&
+        (!('tourId' in dep) || dep.tourId == data.tourId) &&
+        depAfter.bookedSeats == dep.bookedSeats + data.guests &&
+        depAfter.bookedSeats + depAfter.heldSeats <= dep.totalCapacity;
+    }
+
+    function matchesDepartureOnBookingCreate(data) {
+      return !('departureId' in data) || data.departureId == null || (
+        data.departureId is string &&
+        exists(/databases/$(database)/documents/departures/$(data.departureId)) &&
+        existsAfter(/databases/$(database)/documents/departures/$(data.departureId)) &&
+        verifyDepartureBookingCreate(data)
+      );
+    }
+
+    function verifyPromoBookingCreate(data, promoDisc) {
+      let promo = get(/databases/$(database)/documents/promoCodes/$(data.promoCode)).data;
+      let promoAfter = getAfter(/databases/$(database)/documents/promoCodes/$(data.promoCode)).data;
+      return promo.active == true &&
+        'usedCount' in promo && promo.usedCount is int &&
+        'maxUses' in promo && promo.maxUses is int &&
+        'usedCount' in promoAfter && promoAfter.usedCount is int &&
+        promoAfter.usedCount == promo.usedCount + 1 &&
+        promoAfter.usedCount <= promo.maxUses &&
+        (promo.type == 'percent'
+          ? promoDisc <= float(data.pricing.subtotal) * (float(promo.value) / 100.0) + 0.05
+          : promoDisc <= float(promo.value) + 0.05);
+    }
+
+    function matchesPromoOnBookingCreate(data) {
+      let promoDisc = ('promoDiscount' in data.pricing && isNum(data.pricing.promoDiscount))
+        ? float(data.pricing.promoDiscount)
+        : (('promoDiscount' in data && isNum(data.promoDiscount)) ? float(data.promoDiscount) : 0.0);
+      return (promoDisc == 0.0 && (!('promoCode' in data) || data.promoCode == null)) || (
+        'promoCode' in data &&
+        data.promoCode is string &&
+        exists(/databases/$(database)/documents/promoCodes/$(data.promoCode)) &&
+        existsAfter(/databases/$(database)/documents/promoCodes/$(data.promoCode)) &&
+        verifyPromoBookingCreate(data, promoDisc)
+      );
+    }
+
+    function verifyTourSeatsRestored() {
+      let tour = get(/databases/$(database)/documents/tours/$(resource.data.tourId)).data;
+      let tourAfter = getAfter(/databases/$(database)/documents/tours/$(resource.data.tourId)).data;
+      return 'seatsLeft' in tour && tour.seatsLeft is int &&
+        'totalSeats' in tour && tour.totalSeats is int &&
+        'seatsLeft' in tourAfter && tourAfter.seatsLeft is int &&
+        tourAfter.seatsLeft == minVal(tour.totalSeats, tour.seatsLeft + resource.data.guests);
+    }
+
+    function matchesTourOnBookingCancel() {
+      return !exists(/databases/$(database)/documents/tours/$(resource.data.tourId)) ||
+        (existsAfter(/databases/$(database)/documents/tours/$(resource.data.tourId)) &&
+         verifyTourSeatsRestored());
+    }
+
+    function verifyDepartureSeatsRestored() {
+      let dep = get(/databases/$(database)/documents/departures/$(resource.data.departureId)).data;
+      let depAfter = getAfter(/databases/$(database)/documents/departures/$(resource.data.departureId)).data;
+      return 'bookedSeats' in dep && dep.bookedSeats is int &&
+        'bookedSeats' in depAfter && depAfter.bookedSeats is int &&
+        depAfter.bookedSeats == maxVal(0, dep.bookedSeats - resource.data.guests);
+    }
+
+    function matchesDepartureOnBookingCancel() {
+      return !('departureId' in resource.data) || resource.data.departureId == null ||
+        !exists(/databases/$(database)/documents/departures/$(resource.data.departureId)) ||
+        (existsAfter(/databases/$(database)/documents/departures/$(resource.data.departureId)) &&
+         verifyDepartureSeatsRestored());
+    }
+
+    function verifyNewDepartureOnReschedule() {
+      let dep = get(/databases/$(database)/documents/departures/$(request.resource.data.departureId)).data;
+      let depAfter = getAfter(/databases/$(database)/documents/departures/$(request.resource.data.departureId)).data;
+      return 'bookedSeats' in dep && dep.bookedSeats is int &&
+        'bookedSeats' in depAfter && depAfter.bookedSeats is int &&
+        'heldSeats' in depAfter && depAfter.heldSeats is int &&
+        'totalCapacity' in dep && dep.totalCapacity is int &&
+        dep.status != 'cancelled' &&
+        (!('tourId' in dep) || dep.tourId == resource.data.tourId) &&
+        depAfter.bookedSeats == dep.bookedSeats + resource.data.guests &&
+        depAfter.bookedSeats + depAfter.heldSeats <= dep.totalCapacity;
+    }
+
+    function matchesDeparturesOnBookingReschedule() {
+      let oldDepId = resource.data.get('departureId', null);
+      let newDepId = request.resource.data.get('departureId', null);
+      return (oldDepId == newDepId) || (
+        (oldDepId == null ||
+          !exists(/databases/$(database)/documents/departures/$(resource.data.departureId)) ||
+          (existsAfter(/databases/$(database)/documents/departures/$(resource.data.departureId)) &&
+           verifyDepartureSeatsRestored())) &&
+        (newDepId == null || (
+          newDepId is string &&
+          exists(/databases/$(database)/documents/departures/$(request.resource.data.departureId)) &&
+          existsAfter(/databases/$(database)/documents/departures/$(request.resource.data.departureId)) &&
+          verifyNewDepartureOnReschedule()
+        ))
+      );
+    }
+
+    function isValidAuditMetadata(meta) {
+      return isValidMap(meta, [
+          'guests', 'totalTravelers', 'packageTier', 'totalUsd', 'promoCode',
+          'refundStatus', 'amount', 'penalty', 'percent', 'refundId',
+          'policyType', 'tierLabel', 'previousDepartureId', 'newDepartureId',
+          'previousCheckIn', 'newCheckIn', 'rescheduleCount', 'passengerCount',
+          'previousStatus', 'nextStatus', 'note'
+        ]) &&
+        meta.keys().size() <= 15 &&
+        (!('guests' in meta) || (meta.guests is int && meta.guests >= 0 && meta.guests <= 50)) &&
+        (!('totalTravelers' in meta) || (meta.totalTravelers is int && meta.totalTravelers >= 0 && meta.totalTravelers <= 50)) &&
+        isValidOptionalNullableString(meta, 'packageTier', 0, 40) &&
+        (!('totalUsd' in meta) || (isNum(meta.totalUsd) && float(meta.totalUsd) >= 0.0 && float(meta.totalUsd) <= 60000000.0)) &&
+        isValidOptionalNullableString(meta, 'promoCode', 0, 40) &&
+        isValidOptionalNullableString(meta, 'refundStatus', 0, 40) &&
+        (!('amount' in meta) || (isNum(meta.amount) && float(meta.amount) >= 0.0 && float(meta.amount) <= 60000000.0)) &&
+        (!('penalty' in meta) || (isNum(meta.penalty) && float(meta.penalty) >= 0.0 && float(meta.penalty) <= 60000000.0)) &&
+        (!('percent' in meta) || (isNum(meta.percent) && float(meta.percent) >= 0.0 && float(meta.percent) <= 100.0)) &&
+        isValidOptionalNullableString(meta, 'refundId', 0, 100) &&
+        isValidOptionalNullableString(meta, 'policyType', 0, 40) &&
+        isValidOptionalNullableString(meta, 'tierLabel', 0, 120) &&
+        isValidOptionalNullableString(meta, 'previousDepartureId', 0, 128) &&
+        isValidOptionalNullableString(meta, 'newDepartureId', 0, 128) &&
+        isValidOptionalNullableString(meta, 'previousCheckIn', 0, 40) &&
+        isValidOptionalNullableString(meta, 'newCheckIn', 0, 40) &&
+        (!('rescheduleCount' in meta) || (meta.rescheduleCount is int && meta.rescheduleCount >= 0 && meta.rescheduleCount <= 20)) &&
+        (!('passengerCount' in meta) || (meta.passengerCount is int && meta.passengerCount >= 0 && meta.passengerCount <= 50)) &&
+        isValidOptionalNullableString(meta, 'previousStatus', 0, 40) &&
+        isValidOptionalNullableString(meta, 'nextStatus', 0, 40) &&
+        isValidOptionalNullableString(meta, 'note', 0, 300);
+    }
+
+    function isValidAuditLog(data) {
+      return hasOnlyAllowedFields(data, [
+          'action', 'entityType', 'entityId', 'bookingRef', 'actorUid',
+          'tourId', 'departureId', 'metadata', 'createdAt'
+        ]) &&
+        hasRequiredFields(data, ['action', 'entityType', 'entityId', 'actorUid', 'createdAt']) &&
+        isValidString(data.action, 2, 64) &&
+        data.action.matches("^[a-z][a-z0-9_]{1,63}$") &&
+        data.entityType in ['booking', 'tour', 'departure', 'promo', 'hold', 'user', 'review'] &&
+        isValidDocId(data.entityId) &&
+        isValidOptionalString(data, 'bookingRef', 0, 35) &&
+        isValidDocId(data.actorUid) &&
+        (!('tourId' in data) || data.tourId == null || isValidDocId(data.tourId)) &&
+        (!('departureId' in data) || data.departureId == null || isValidDocId(data.departureId)) &&
+        (!('metadata' in data) || isValidAuditMetadata(data.metadata)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSubRatings(sub) {
+      return isValidMap(sub, ['guide', 'value', 'organization', 'hospitality']) &&
+        (!('guide' in sub) || (sub.guide is int && sub.guide >= 1 && sub.guide <= 5)) &&
+        (!('value' in sub) || (sub.value is int && sub.value >= 1 && sub.value <= 5)) &&
+        (!('organization' in sub) || (sub.organization is int && sub.organization >= 1 && sub.organization <= 5)) &&
+        (!('hospitality' in sub) || (sub.hospitality is int && sub.hospitality >= 1 && sub.hospitality <= 5));
+    }
+
+    function isValidReview(data) {
+      return hasOnlyAllowedFields(data, [
+          'tourId', 'tourTitle', 'userId', 'userName',
+          'rating', 'comment', 'verifiedBooking', 'subRatings',
+          'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'tourId', 'tourTitle', 'userId', 'userName',
+          'rating', 'comment', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidDocId(data.tourId) &&
+        isValidString(data.tourTitle, 1, 200) &&
+        isValidDocId(data.userId) &&
+        isValidString(data.userName, 1, 100) &&
+        data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+        isValidString(data.comment, 3, 1000) &&
+        (!('verifiedBooking' in data) || data.verifiedBooking is bool) &&
+        (!('subRatings' in data) || data.subRatings == null || isValidSubRatings(data.subRatings)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return hasOnlyAllowedFields(data, [
+          'name', 'email', 'subject', 'message', 'read', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'name', 'email', 'subject', 'message', 'read', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.name, 1, 120) &&
+        isValidEmail(data.email) &&
+        isValidString(data.subject, 1, 200) &&
+        isValidString(data.message, 5, 3000) &&
+        data.read is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Users collection: strict PII isolation; owner or admin only.
+    // Prevents privilege escalation and protects immutable identity fields.
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+
+      allow create: if isValidUser(request.resource.data, userId) &&
+        'createdAt' in request.resource.data &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time &&
+        (
+          (isOwner(userId) && uidUnchanged() && request.resource.data.role == 'user') ||
+          isAdmin()
+        );
+
+      allow update: if isValidUser(request.resource.data, userId) &&
+        uidNotModified() &&
+        request.resource.data.updatedAt == request.time &&
+        (
+          (
+            isOwner(userId) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'name', 'wishlist', 'updatedAt', 'createdAt'
+            ]) &&
+            request.resource.data.role == resource.data.role &&
+            request.resource.data.email == resource.data.email &&
+            ('createdAt' in resource.data
+              ? request.resource.data.createdAt == resource.data.createdAt
+              : (!('createdAt' in request.resource.data) || request.resource.data.createdAt == request.time))
+          ) ||
+          isAdmin()
+        );
+
+      allow delete: if isAdmin();
+
+      // Saved traveler profiles subcollection: strict owner/admin PII isolation with schema bounds.
+      match /travelers/{travelerId} {
+        allow read: if isOwner(userId) || isAdmin();
+
+        allow create: if (isOwner(userId) || isAdmin()) &&
+          isValidTraveler(request.resource.data) &&
+          (!('createdAt' in request.resource.data) || request.resource.data.createdAt == request.time) &&
+          request.resource.data.updatedAt == request.time;
+
+        allow update: if (isOwner(userId) || isAdmin()) &&
+          isValidTraveler(request.resource.data) &&
+          request.resource.data.updatedAt == request.time &&
+          (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt);
+
+        allow delete: if isOwner(userId) || isAdmin();
+      }
+    }
+
+    // Tours collection: public catalog (no PII); admin CRUD with strict schema validation.
+    // Signed-in users may ONLY update seatsLeft & updatedAt within bounds during booking/cancellation.
+    match /tours/{tourId} {
+      allow read: if true;
+
+      allow create: if isAdmin() &&
+        isValidTour(request.resource.data) &&
+        'createdAt' in request.resource.data &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+
+      allow update: if isValidTourSeatUpdate() ||
+        (
+          isAdmin() &&
+          isValidTour(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id']) &&
+          request.resource.data.updatedAt == request.time &&
+          (!('createdAt' in resource.data) ||
+            request.resource.data.createdAt == resource.data.createdAt ||
+            request.resource.data.createdAt == request.time)
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // Departures collection: public schedule catalog (no PII); admin CRUD.
+    // Signed-in users may ONLY update bookedSeats, heldSeats, status & updatedAt within bounds in transactions.
+    match /departures/{departureId} {
+      allow read: if true;
+
+      allow create: if isAdmin() &&
+        isValidDeparture(request.resource.data) &&
+        'createdAt' in request.resource.data &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+
+      allow update: if isValidDeparture(request.resource.data) && (
+        isValidDepartureSeatUpdate() ||
+        (
+          isAdmin() &&
+          request.resource.data.updatedAt == request.time &&
+          (!('createdAt' in resource.data) ||
+            request.resource.data.createdAt == resource.data.createdAt ||
+            request.resource.data.createdAt == request.time)
+        )
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // Seat holds collection: private to hold owner or admin; strictly scoped state transitions.
+    match /holds/{holdId} {
+      allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) ||
+        isAdmin();
+
+      allow create: if isAuthenticated() &&
+        isValidHold(request.resource.data) &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.status == 'active' &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time &&
+        exists(/databases/$(database)/documents/tours/$(request.resource.data.tourId)) &&
+        (request.resource.data.departureId == null ||
+          exists(/databases/$(database)/documents/departures/$(request.resource.data.departureId)));
+
+      allow update: if isValidHold(request.resource.data) &&
+        request.resource.data.updatedAt == request.time &&
+        areImmutableFieldsUnchanged([
+          'tourId', 'departureId', 'userId', 'seats',
+          'expiresAt', 'expiresAtMs', 'createdAt'
+        ]) &&
+        (
+          (
+            isAuthenticated() &&
+            resource.data.userId == request.auth.uid &&
+            resource.data.status == 'active' &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            request.resource.data.status in ['released', 'converted', 'expired']
+          ) ||
+          isAdmin()
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // Promo codes collection: public read for checkout validation (no PII); admin CRUD.
+    // Signed-in users may ONLY atomically increment usedCount by +1 up to maxUses while active.
+    match /promoCodes/{code} {
+      allow read: if true;
+
+      allow create: if isAdmin() &&
+        isValidPromoCode(request.resource.data, code) &&
+        'createdAt' in request.resource.data &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+
+      allow update: if isValidPromoCode(request.resource.data, code) &&
+        request.resource.data.updatedAt == request.time &&
+        (
+          isValidPromoRedemptionUpdate() ||
+          (
+            isAdmin() &&
+            areImmutableFieldsUnchanged(['code']) &&
+            (!('createdAt' in resource.data) ||
+              request.resource.data.createdAt == resource.data.createdAt ||
+              request.resource.data.createdAt == request.time)
+          )
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // Bookings collection: strictly private to booking owner or admin.
+    // Create enforces payment verification, tour/departure/promo integrity, and atomic inventory updates.
+    // Owner update supports self-service cancel, reschedule, and passenger/pickup edits on confirmed bookings.
+    match /bookings/{bookingId} {
+      allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) ||
+        isAdmin();
+
+      allow create: if isAuthenticated() &&
+        isValidBooking(request.resource.data) &&
+        hasValidBookingPayment(request.resource.data) &&
+        !('cancelledAt' in request.resource.data) &&
+        !('refundStatus' in request.resource.data) &&
+        !('refund' in request.resource.data) &&
+        !('rescheduledAt' in request.resource.data) &&
+        !('checkedInAt' in request.resource.data) &&
+        !('checkedInBy' in request.resource.data) &&
+        (!('rescheduleCount' in request.resource.data) || request.resource.data.rescheduleCount == 0) &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.status == 'confirmed' &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time &&
+        matchesTourOnBookingCreate(request.resource.data) &&
+        matchesDepartureOnBookingCreate(request.resource.data) &&
+        matchesPromoOnBookingCreate(request.resource.data);
+
+      allow update: if isValidBooking(request.resource.data) &&
+        request.resource.data.updatedAt == request.time &&
+        (
+          (
+            isAuthenticated() &&
+            resource.data.userId == request.auth.uid &&
+            resource.data.status == 'confirmed' &&
+            (
+              // 1. Self-service cancellation with atomic tour & departure seat restoration
+              (
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'status', 'refundStatus', 'refund', 'cancelledAt', 'updatedAt'
+                ]) &&
+                request.resource.data.status == 'cancelled' &&
+                request.resource.data.cancelledAt == request.time &&
+                (!('refundStatus' in request.resource.data) ||
+                  request.resource.data.refundStatus in ['refunded', 'partial_refund', 'non_refundable']) &&
+                matchesTourOnBookingCancel() &&
+                matchesDepartureOnBookingCancel()
+              ) ||
+              // 2. Self-service reschedule with atomic departure transfer
+              (
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'departureId', 'checkIn', 'rescheduledAt', 'rescheduleCount', 'updatedAt'
+                ]) &&
+                request.resource.data.status == 'confirmed' &&
+                request.resource.data.rescheduledAt == request.time &&
+                request.resource.data.rescheduleCount == resource.data.get('rescheduleCount', 0) + 1 &&
+                matchesDeparturesOnBookingReschedule()
+              ) ||
+              // 3. Self-service passenger manifest, pickup location & special requests update
+              (
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'passengers', 'pickupLocation', 'specialRequests', 'updatedAt'
+                ]) &&
+                request.resource.data.status == 'confirmed'
+              )
+            )
+          ) ||
+          (
+            isAdmin() &&
+            areImmutableFieldsUnchanged([
+              'userId', 'bookingRef', 'createdAt',
+              'paymentStatus', 'paymentIntentId', 'paymentBrand',
+              'paymentLast4', 'paidAt', 'cardholderName'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // Audit logs collection: strictly append-only immutable ledger; admin-only read.
+    match /auditLogs/{logId} {
+      allow read: if isAdmin();
+
+      allow create: if isAuthenticated() &&
+        isValidAuditLog(request.resource.data) &&
+        request.resource.data.actorUid == request.auth.uid &&
+        request.resource.data.createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // Reviews collection: publicly readable (no PII); signed-in users create for existing tours.
+    // Owner or admin may edit/delete; immutable userId/tourId/createdAt enforced on update.
+    match /reviews/{reviewId} {
+      allow read: if true;
+
+      allow create: if isAuthenticated() &&
+        isValidReview(request.resource.data) &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time &&
+        exists(/databases/$(database)/documents/tours/$(request.resource.data.tourId));
+
+      allow update: if isValidReview(request.resource.data) &&
+        request.resource.data.updatedAt == request.time &&
+        areImmutableFieldsUnchanged(['userId', 'tourId', 'createdAt']) &&
+        (
+          (isAuthenticated() && resource.data.userId == request.auth.uid) ||
+          isAdmin()
+        );
+
+      allow delete: if (isAuthenticated() && resource.data.userId == request.auth.uid) ||
+        isAdmin();
+    }
+
+    // Contact messages: public submission with strict allowlist & bounds; admin-only read/manage.
+    match /messages/{messageId} {
+      allow read: if isAdmin();
+
+      allow create: if isValidMessage(request.resource.data) &&
+        request.resource.data.read == false &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidMessage(request.resource.data) &&
+        areImmutableFieldsUnchanged(['name', 'email', 'subject', 'message', 'createdAt']) &&
+        request.resource.data.updatedAt == request.time;
+
+      allow delete: if isAdmin();
+    }
+
+    // Default deny for all unmatched collections and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

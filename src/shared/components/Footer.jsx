@@ -1,80 +1,95 @@
 import { Link } from 'react-router-dom';
 import { MdFlight } from 'react-icons/md';
-import { FiMail, FiPhone, FiMapPin, FiInstagram, FiTwitter, FiFacebook, FiYoutube } from 'react-icons/fi';
-
-const footerLinks = {
-  Destinations: [
-    { label: 'Europe', path: '/tours?continent=Europe' },
-    { label: 'Asia', path: '/tours?continent=Asia' },
-    { label: 'Africa', path: '/tours?continent=Africa' },
-    { label: 'Americas', path: '/tours?continent=South America' },
-    { label: 'Oceania', path: '/tours?continent=Oceania' },
-  ],
-  Company: [
-    { label: 'About Us', path: '/about' },
-    { label: 'Contact', path: '/contact' },
-    { label: 'Gallery', path: '/gallery' },
-    { label: 'Careers', path: '#' },
-    { label: 'Blog', path: '#' },
-  ],
-  Support: [
-    { label: 'Help Center', path: '#' },
-    { label: 'Cancellation', path: '#' },
-    { label: 'Travel Insurance', path: '#' },
-    { label: 'FAQs', path: '#' },
-    { label: 'Privacy Policy', path: '#' },
-  ],
-};
+import { FiMail, FiPhone, FiMapPin } from 'react-icons/fi';
+import { useI18nStore } from '@core/i18n/useI18nStore';
 
 export default function Footer() {
+  const t = useI18nStore((s) => s.t);
+
+  const footerLinks = [
+    {
+      title: t('footer.destinations'),
+      links: [
+        { label: t('home.continents.Europe'), path: '/tours?continent=Europe' },
+        { label: t('home.continents.Asia'), path: '/tours?continent=Asia' },
+        { label: t('home.continents.Africa'), path: '/tours?continent=Africa' },
+        { label: t('home.continents.Americas'), path: '/tours?continent=Americas' },
+        { label: t('home.continents.Oceania'), path: '/tours?continent=Oceania' },
+      ],
+    },
+    {
+      title: t('footer.company'),
+      links: [
+        { label: t('nav.about'), path: '/about' },
+        { label: t('nav.contact'), path: '/contact' },
+        { label: t('nav.gallery'), path: '/gallery' },
+        { label: t('nav.tours'), path: '/tours' },
+      ],
+    },
+    {
+      title: t('footer.account'),
+      links: [
+        { label: t('nav.profile'), path: '/profile' },
+        { label: t('nav.bookings'), path: '/bookings' },
+        { label: t('nav.wishlist'), path: '/wishlist' },
+        { label: t('nav.signIn'), path: '/login' },
+      ],
+    },
+  ];
+
   return (
-    <footer className="relative bg-dark-950 border-t border-white/5">
-      {/* Gradient Line */}
-      <div className="h-px bg-gradient-to-r from-transparent via-primary-500 to-transparent" />
+    <footer className="relative bg-surface-alt border-t border-line">
+      <div className="h-px bg-gradient-to-r from-transparent via-brand/50 to-transparent" />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-12">
           {/* Brand */}
           <div className="lg:col-span-2">
             <Link to="/" className="flex items-center gap-3 mb-6">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center">
-                <MdFlight className="text-white text-xl rotate-45" />
+              <div className="w-10 h-10 rounded-xl bg-brand text-brand-fg flex items-center justify-center">
+                <MdFlight className="text-xl rotate-45" />
               </div>
               <div>
-                <span className="text-xl font-bold text-white">Sonny</span>
-                <span className="text-xl font-light text-primary-400">Travel</span>
+                <span className="text-xl font-display font-bold text-ink">{t('brand.name')}</span>
+                <span className="text-xl font-display italic font-medium text-brand ms-1">
+                  {t('brand.suffix')}
+                </span>
               </div>
             </Link>
-            <p className="text-dark-400 text-sm leading-relaxed mb-6 max-w-sm">
-              Premium luxury travel experiences to over 50 destinations worldwide.
-              Creating unforgettable memories since 2020.
+            <p className="text-ink-muted text-sm leading-relaxed mb-6 max-w-sm">
+              {t('footer.description')}
             </p>
             <div className="space-y-3">
-              <div className="flex items-center gap-3 text-sm text-dark-400">
-                <FiMail className="w-4 h-4 text-primary-400" />
+              <a
+                href="mailto:hello@sonnytravel.com"
+                className="flex items-center gap-3 text-sm text-ink-secondary hover:text-brand transition-colors"
+              >
+                <FiMail className="w-4 h-4 text-brand" />
                 <span>hello@sonnytravel.com</span>
+              </a>
+              <div className="flex items-center gap-3 text-sm text-ink-secondary">
+                <FiPhone className="w-4 h-4 text-brand" />
+                <span dir="ltr">+1 (555) 123-4567</span>
               </div>
-              <div className="flex items-center gap-3 text-sm text-dark-400">
-                <FiPhone className="w-4 h-4 text-primary-400" />
-                <span>+1 (555) 123-4567</span>
-              </div>
-              <div className="flex items-center gap-3 text-sm text-dark-400">
-                <FiMapPin className="w-4 h-4 text-primary-400" />
-                <span>San Francisco, CA 94105</span>
+              <div className="flex items-center gap-3 text-sm text-ink-secondary">
+                <FiMapPin className="w-4 h-4 text-brand" />
+                <span>{t('contact.info.officeVal')}</span>
               </div>
             </div>
           </div>
 
-          {/* Links */}
-          {Object.entries(footerLinks).map(([category, links]) => (
-            <div key={category}>
-              <h4 className="text-sm font-semibold text-white uppercase tracking-wider mb-4">{category}</h4>
+          {/* Link Columns */}
+          {footerLinks.map((col) => (
+            <div key={col.title}>
+              <h4 className="text-xs font-semibold text-ink uppercase tracking-[0.16em] mb-4">
+                {col.title}
+              </h4>
               <ul className="space-y-3">
-                {links.map((link) => (
-                  <li key={link.label}>
+                {col.links.map((link) => (
+                  <li key={link.path}>
                     <Link
                       to={link.path}
-                      className="text-sm text-dark-400 hover:text-primary-400 transition-colors duration-200"
+                      className="text-sm text-ink-muted hover:text-brand transition-colors duration-200"
                     >
                       {link.label}
                     </Link>
@@ -85,22 +100,13 @@ export default function Footer() {
           ))}
         </div>
 
-        {/* Bottom Bar */}
-        <div className="mt-16 pt-8 border-t border-white/5 flex flex-col md:flex-row items-center justify-between gap-4">
-          <p className="text-xs text-dark-500">
-            © {new Date().getFullYear()} Sonny Travel. All rights reserved.
+        <div className="mt-16 pt-8 border-t border-line flex flex-col md:flex-row items-center justify-between gap-4">
+          <p className="text-xs text-ink-muted">
+            © {new Date().getFullYear()} {t('brand.name')} {t('brand.suffix')}. {t('footer.rights')}
           </p>
-          <div className="flex items-center gap-4">
-            {[FiInstagram, FiTwitter, FiFacebook, FiYoutube].map((Icon, i) => (
-              <a
-                key={i}
-                href="#"
-                className="w-9 h-9 rounded-lg bg-white/5 flex items-center justify-center text-dark-400 hover:text-primary-400 hover:bg-primary-500/10 transition-all duration-300"
-              >
-                <Icon className="w-4 h-4" />
-              </a>
-            ))}
-          </div>
+          <p className="text-xs text-ink-faint">
+            REST Countries · Open-Meteo · Frankfurter ECB · Wikimedia · OpenStreetMap
+          </p>
         </div>
       </div>
     </footer>

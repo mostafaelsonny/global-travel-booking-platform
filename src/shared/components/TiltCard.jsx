@@ -1,11 +1,19 @@
-import { useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import { useRef } from 'react';
+import { motion, useMotionValue, useSpring, useMotionTemplate } from 'framer-motion';
 
-export default function TiltCard({ children, className = '', intensity = 15, glare = true }) {
+export default function TiltCard({ children, className = '', intensity = 12, glare = true }) {
   const ref = useRef(null);
-  const [transform, setTransform] = useState({ rotateX: 0, rotateY: 0 });
-  const [glarePos, setGlarePos] = useState({ x: 50, y: 50 });
-  const [isHovering, setIsHovering] = useState(false);
+
+  // MotionValues update transforms on the GPU with ZERO React re-renders
+  const rawRotateX = useMotionValue(0);
+  const rawRotateY = useMotionValue(0);
+  const glareX = useMotionValue(50);
+  const glareY = useMotionValue(50);
+  const glareOpacity = useMotionValue(0);
+
+  const rotateX = useSpring(rawRotateX, { stiffness: 260, damping: 26 });
+  const rotateY = useSpring(rawRotateY, { stiffness: 260, damping: 26 });
+  const glareBackground = useMotionTemplate`radial-gradient(circle at ${glareX}% ${glareY}%, rgba(255,255,255,0.16), transparent 60%)`;
 
   const handleMouseMove = (e) => {
     if (!ref.current) return;
@@ -13,38 +21,43 @@ export default function TiltCard({ children, className = '', intensity = 15, gla
     const x = (e.clientX - rect.left) / rect.width;
     const y = (e.clientY - rect.top) / rect.height;
 
-    setTransform({
-      rotateX: (0.5 - y) * intensity,
-      rotateY: (x - 0.5) * intensity,
-    });
-    setGlarePos({ x: x * 100, y: y * 100 });
+    rawRotateX.set((0.5 - y) * intensity);
+    rawRotateY.set((x - 0.5) * intensity);
+    glareX.set(x * 100);
+    glareY.set(y * 100);
+  };
+
+  const handleMouseEnter = () => {
+    glareOpacity.set(1);
   };
 
   const handleMouseLeave = () => {
-    setTransform({ rotateX: 0, rotateY: 0 });
-    setIsHovering(false);
+    rawRotateX.set(0);
+    rawRotateY.set(0);
+    glareOpacity.set(0);
   };
 
   return (
     <motion.div
       ref={ref}
       onMouseMove={handleMouseMove}
-      onMouseEnter={() => setIsHovering(true)}
+      onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
-      animate={{
-        rotateX: transform.rotateX,
-        rotateY: transform.rotateY,
+      style={{
+        rotateX,
+        rotateY,
+        perspective: 1000,
+        transformStyle: 'preserve-3d',
       }}
-      transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-      style={{ perspective: 1000, transformStyle: 'preserve-3d' }}
-      className={`relative ${className}`}
+      className={`relative will-change-transform ${className}`}
     >
       {children}
-      {glare && isHovering && (
-        <div
-          className="absolute inset-0 rounded-2xl pointer-events-none z-10"
+      {glare && (
+        <motion.div
+          className="absolute inset-0 rounded-2xl pointer-events-none z-10 transition-opacity duration-200"
           style={{
-            background: `radial-gradient(circle at ${glarePos.x}% ${glarePos.y}%, rgba(255,255,255,0.15), transparent 60%)`,
+            background: glareBackground,
+            opacity: glareOpacity,
           }}
         />
       )}

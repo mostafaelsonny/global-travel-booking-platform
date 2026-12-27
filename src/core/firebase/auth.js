@@ -4,6 +4,7 @@ import {
   signOut,
   onAuthStateChanged,
   updateProfile,
+  sendPasswordResetEmail,
   GoogleAuthProvider,
   signInWithPopup,
 } from 'firebase/auth';
@@ -12,36 +13,42 @@ import { auth } from './config';
 const googleProvider = new GoogleAuthProvider();
 
 export const authService = {
-  // Register: فقط إنشاء الحساب في Auth
   async register(email, password, displayName) {
     const cred = await createUserWithEmailAndPassword(auth, email, password);
-    await updateProfile(cred.user, { displayName });
+    if (displayName) {
+      await updateProfile(cred.user, { displayName });
+    }
     return cred.user;
   },
 
-  // Login
   async login(email, password) {
     const cred = await signInWithEmailAndPassword(auth, email, password);
     return cred.user;
   },
 
-  // Google sign-in: فقط تسجيل الدخول عبر نافذة جوجل
   async googleSignIn() {
     const result = await signInWithPopup(auth, googleProvider);
     return result.user;
   },
 
-  // Logout
   async logout() {
     await signOut(auth);
   },
 
-  // Auth state listener
+  async resetPassword(email) {
+    await sendPasswordResetEmail(auth, email);
+  },
+
+  async updateDisplayName(displayName) {
+    if (!auth.currentUser) throw new Error('Not authenticated');
+    await updateProfile(auth.currentUser, { displayName });
+    return auth.currentUser;
+  },
+
   onAuthStateChanged(callback) {
     return onAuthStateChanged(auth, callback);
   },
 
-  // Get current user
   getCurrentUser() {
     return auth.currentUser;
   },
