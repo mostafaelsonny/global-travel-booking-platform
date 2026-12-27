@@ -7,10 +7,13 @@ import {
   sendPasswordResetEmail,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
 } from 'firebase/auth';
 import { auth } from './config';
 
 const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const authService = {
   async register(email, password, displayName) {
@@ -27,8 +30,25 @@ export const authService = {
   },
 
   async googleSignIn() {
-    const result = await signInWithPopup(auth, googleProvider);
-    return result.user;
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      return { user: result.user, redirected: false };
+    } catch (err) {
+      if (err?.code === 'auth/popup-blocked' || err?.code === 'auth/cancelled-popup-request') {
+        await signInWithRedirect(auth, googleProvider);
+        return { user: null, redirected: true };
+      }
+      throw err;
+    }
+  },
+
+  async resolveRedirectResult() {
+    try {
+      const result = await getRedirectResult(auth);
+      return result?.user || null;
+    } catch {
+      return null;
+    }
   },
 
   async logout() {

@@ -1,60 +1,164 @@
 import { fetchJson } from './httpClient';
 
-const REST_COUNTRIES_BASE = 'https://restcountries.com/v3.1';
-const FIELDS = 'name,cca2,capital,region,subregion,population,flags,latlng,currencies,languages,timezones,maps';
+// Free, keyless, CORS-enabled (Access-Control-Allow-Origin: *) country datasets.
+// Primary: APICountries (250 countries with flags, currencies, languages, maps).
+// Fallback: jsDelivr world-countries CDN (99.99% global CDN uptime).
+const PRIMARY_COUNTRIES_URL = 'https://www.apicountries.com/countries';
+const FALLBACK_COUNTRIES_URL = 'https://cdn.jsdelivr.net/npm/world-countries@5/countries.json';
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
-// Normalize REST Countries response into a clean app model
+let normalizedCountriesPromise = null;
+let normalizedCountriesCache = null;
+let normalizedCountriesExpiresAt = 0;
+
+function extractCurrency(rawCurrencies) {
+  if (Array.isArray(rawCurrencies) && rawCurrencies.length > 0) {
+    const first = rawCurrencies[0];
+    return {
+      code: first?.code || 'USD',
+      name: first?.name || 'US Dollar',
+      symbol: first?.symbol || first?.code || '$',
+    };
+  }
+  if (rawCurrencies && typeof rawCurrencies === 'object') {
+    const entry = Object.entries(rawCurrencies)[0];
+    if (entry) {
+      return {
+        code: entry[0] || 'USD',
+        name: entry[1]?.name || 'US Dollar',
+        symbol: entry[1]?.symbol || entry[0] || '$',
+      };
+    }
+  }
+  return { code: 'USD', name: 'US Dollar', symbol: '$' };
+}
+
+function extractLanguages(rawLanguages) {
+  if (Array.isArray(rawLanguages)) {
+    return rawLanguages.map((l) => (typeof l === 'string' ? l : l?.name)).filter(Boolean);
+  }
+  if (rawLanguages && typeof rawLanguages === 'object') {
+    return Object.values(rawLanguages).filter((v) => typeof v === 'string' && v.trim());
+  }
+  return [];
+}
+
+// Normalizes both APICountries and world-countries (mledoze) records into a single clean model
 function normalizeCountry(raw) {
-  const currencyEntry = raw.currencies ? Object.entries(raw.currencies)[0] : null;
-  const languages = raw.languages ? Object.values(raw.languages) : [];
+  const code = String(raw.cca2 || raw.alpha2Code || '').toUpperCase();
+  const commonName = typeof raw.name === 'string' ? raw.name : raw.name?.common || 'Unknown';
+  const officialName =
+    typeof raw.name === 'string'
+      ? raw.nativeName || raw.name
+      : raw.name?.official || raw.name?.common || 'Unknown';
+
+  const capital = Array.isArray(raw.capital)
+    ? raw.capital[0] || 'N/A'
+    : typeof raw.capital === 'string' && raw.capital.trim()
+    ? raw.capital.trim()
+    : 'N/A';
+
+  const lat = Array.isArray(raw.latlng) && Number.isFinite(raw.latlng[0]) ? raw.latlng[0] : null;
+  const lng = Array.isArray(raw.latlng) && Number.isFinite(raw.latlng[1]) ? raw.latlng[1] : null;
+
+  const flagFromCode = code ? `https://flagcdn.com/${code.toLowerCase()}.svg` : '';
+  const flag = raw.flags?.svg || raw.flags?.png || flagFromCode;
+  const currency = extractCurrency(raw.currencies);
+  const languages = extractLanguages(raw.languages);
+
+  const fallbackOsmMap =
+    lat !== null && lng !== null
+      ? `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=5/${lat}/${lng}`
+      : '';
 
   return {
-    id: raw.cca2 || raw.name?.common,
-    code: raw.cca2 || '',
-    name: raw.name?.common || 'Unknown',
-    officialName: raw.name?.official || raw.name?.common || 'Unknown',
-    capital: Array.isArray(raw.capital) && raw.capital.length > 0 ? raw.capital[0] : 'N/A',
+    id: code || commonName,
+    code,
+    name: commonName,
+    officialName,
+    capital,
     continent: raw.region || 'Other',
     subregion: raw.subregion || '',
-    population: raw.population || 0,
-    flag: raw.flags?.svg || raw.flags?.png || '',
-    flagAlt: raw.flags?.alt || `${raw.name?.common} flag`,
-    lat: Array.isArray(raw.latlng) ? raw.latlng[0] : null,
-    lng: Array.isArray(raw.latlng) ? raw.latlng[1] : null,
-    currencyCode: currencyEntry ? currencyEntry[0] : 'USD',
-    currencyName: currencyEntry ? currencyEntry[1]?.name : 'US Dollar',
-    currencySymbol: currencyEntry ? currencyEntry[1]?.symbol || currencyEntry[0] : '$',
+    population: Number(raw.population) || 0,
+    flag,
+    flagAlt: raw.flags?.alt || `${commonName} flag`,
+    lat,
+    lng,
+    currencyCode: currency.code,
+    currencyName: currency.name,
+    currencySymbol: currency.symbol,
     languages,
     timezone: Array.isArray(raw.timezones) && raw.timezones.length > 0 ? raw.timezones[0] : 'UTC',
-    mapUrl: raw.maps?.openStreetMaps || raw.maps?.googleMaps || '',
+    mapUrl: raw.maps?.openStreetMaps || raw.maps?.googleMaps || fallbackOsmMap,
   };
 }
 
-export const countriesApi = {
-  // Fetch all real countries from REST Countries (cached 1 hour)
-  async getAllCountries() {
-    const data = await fetchJson(`${REST_COUNTRIES_BASE}/all?fields=${FIELDS}`, {
-      ttlMs: 60 * 60 * 1000,
+async function fetchRawCountries() {
+  try {
+    const primary = await fetchJson(PRIMARY_COUNTRIES_URL, {
+      ttlMs: CACHE_TTL_MS,
+      persist: true,
+      timeoutMs: 8000,
     });
-    return data
-      .filter((c) => c.name?.common && c.region && c.region !== 'Antarctic')
-      .map(normalizeCountry)
-      .sort((a, b) => b.population - a.population);
+    if (Array.isArray(primary) && primary.length > 50) {
+      return primary;
+    }
+  } catch {
+    // Fall through to CDN mirror
+  }
+
+  const fallback = await fetchJson(FALLBACK_COUNTRIES_URL, {
+    ttlMs: CACHE_TTL_MS,
+    persist: true,
+    timeoutMs: 10000,
+  });
+  return Array.isArray(fallback) ? fallback : [];
+}
+
+export const countriesApi = {
+  // Fetch all real countries from free CORS-enabled APIs (cached 24 hours)
+  async getAllCountries() {
+    if (normalizedCountriesCache && Date.now() < normalizedCountriesExpiresAt) {
+      return normalizedCountriesCache;
+    }
+    if (normalizedCountriesPromise) {
+      return normalizedCountriesPromise;
+    }
+
+    normalizedCountriesPromise = fetchRawCountries()
+      .then((data) => {
+        const list = data
+          .map(normalizeCountry)
+          .filter((c) => c.name && c.name !== 'Unknown' && c.continent && c.continent !== 'Antarctic')
+          .sort((a, b) => b.population - a.population);
+
+        if (list.length > 0) {
+          normalizedCountriesCache = list;
+          normalizedCountriesExpiresAt = Date.now() + CACHE_TTL_MS;
+        }
+        return list;
+      })
+      .finally(() => {
+        normalizedCountriesPromise = null;
+      });
+
+    return normalizedCountriesPromise;
   },
 
-  // Lookup a specific country by name
+  // Lookup a specific country by name using the cached global dataset (zero extra CORS calls)
   async getCountryByName(countryName) {
     if (!countryName) return null;
     try {
-      const encoded = encodeURIComponent(countryName.trim());
-      const data = await fetchJson(`${REST_COUNTRIES_BASE}/name/${encoded}?fields=${FIELDS}`, {
-        ttlMs: 60 * 60 * 1000,
-      });
-      if (!Array.isArray(data) || data.length === 0) return null;
-      const exact = data.find(
-        (c) => c.name?.common?.toLowerCase() === countryName.trim().toLowerCase()
+      const target = countryName.trim().toLowerCase();
+      const countries = await this.getAllCountries();
+      if (!countries.length) return null;
+
+      return (
+        countries.find((c) => c.name.toLowerCase() === target) ||
+        countries.find((c) => c.officialName.toLowerCase() === target) ||
+        countries.find((c) => c.name.toLowerCase().includes(target) || target.includes(c.name.toLowerCase())) ||
+        null
       );
-      return normalizeCountry(exact || data[0]);
     } catch {
       return null;
     }

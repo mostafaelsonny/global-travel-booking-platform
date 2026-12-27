@@ -39,7 +39,8 @@ export default function Login() {
 
   const handleGoogle = async () => {
     try {
-      await googleSignIn();
+      const signedInUser = await googleSignIn();
+      if (!signedInUser) return;
       toast.success(t('auth.welcomeToast'));
       navigate(from, { replace: true });
     } catch (err) {

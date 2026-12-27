@@ -24,6 +24,14 @@ function mapAuthError(err) {
       return 'Too many attempts. Please try again later.';
     case 'auth/popup-closed-by-user':
       return 'Sign-in window was closed.';
+    case 'auth/popup-blocked':
+      return 'Popup was blocked by your browser. Please allow popups or try again.';
+    case 'auth/unauthorized-domain':
+      return 'This domain is not yet authorized in Firebase Authentication. Add it under Firebase Console → Authentication → Settings → Authorized domains.';
+    case 'auth/operation-not-allowed':
+      return 'This sign-in method is not enabled in Firebase Authentication.';
+    case 'auth/network-request-failed':
+      return 'Network error while connecting to authentication service. Please check your connection.';
     case 'auth/invalid-email':
       return 'Please enter a valid email address.';
     default:
@@ -43,6 +51,28 @@ export const useAuthStore = create((set, get) => ({
 
   init: () => {
     set({ loading: true });
+    // Complete any pending Google redirect sign-in and ensure user profile doc exists
+    authService.resolveRedirectResult().then(async (redirectUser) => {
+      if (!redirectUser) return;
+      try {
+        const existing = await firestoreService.getById('users', redirectUser.uid, { fromServer: true });
+        if (!existing) {
+          const cleanEmail = sanitizeText(redirectUser.email || '', 200).toLowerCase();
+          const fallbackName = cleanEmail ? cleanEmail.split('@')[0] : 'Traveler';
+          const cleanName = sanitizeText(redirectUser.displayName || fallbackName, 100) || 'Traveler';
+          await firestoreService.addWithId('users', redirectUser.uid, {
+            uid: redirectUser.uid,
+            name: cleanName,
+            email: cleanEmail,
+            role: 'user',
+            wishlist: [],
+          });
+        }
+      } catch {
+        // Handled cleanly on next profile load
+      }
+    });
+
     return authService.onAuthStateChanged(async (firebaseUser) => {
       const version = ++authSessionVersion;
 
@@ -203,7 +233,10 @@ export const useAuthStore = create((set, get) => ({
     const version = ++authSessionVersion;
 
     try {
-      const user = await authService.googleSignIn();
+      const { user, redirected } = await authService.googleSignIn();
+      if (redirected || !user) {
+        return null;
+      }
       let profile = await firestoreService.getById('users', user.uid, { fromServer: true });
 
       if (!profile) {

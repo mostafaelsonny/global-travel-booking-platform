@@ -43,7 +43,8 @@ export default function Register() {
 
   const handleGoogle = async () => {
     try {
-      await googleSignIn();
+      const signedInUser = await googleSignIn();
+      if (!signedInUser) return;
       toast.success(t('auth.welcomeToast'));
       navigate('/', { replace: true });
     } catch (err) {
