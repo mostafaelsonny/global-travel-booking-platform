@@ -1,10 +1,10 @@
 import { fetchJson } from './httpClient';
 
-// Free, keyless, CORS-enabled (Access-Control-Allow-Origin: *) country datasets.
-// Primary: APICountries (250 countries with flags, currencies, languages, maps).
-// Fallback: jsDelivr world-countries CDN (99.99% global CDN uptime).
-const PRIMARY_COUNTRIES_URL = 'https://www.apicountries.com/countries';
-const FALLBACK_COUNTRIES_URL = 'https://cdn.jsdelivr.net/npm/world-countries@5/countries.json';
+// Free, keyless, direct 200 OK (zero-redirect) CORS-enabled (Access-Control-Allow-Origin: *) country datasets.
+// Primary: jsDelivr world-countries CDN (99.99% global CDN uptime, direct 200 OK + ACAO: *).
+// Fallback: GitHub raw mirror (direct 200 OK + ACAO: *).
+const PRIMARY_COUNTRIES_URL = 'https://cdn.jsdelivr.net/npm/world-countries@5/countries.json';
+const FALLBACK_COUNTRIES_URL = 'https://raw.githubusercontent.com/mledoze/countries/master/countries.json';
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 let normalizedCountriesPromise = null;

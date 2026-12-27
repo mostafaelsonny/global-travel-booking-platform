@@ -14,10 +14,11 @@ const MAX_PERSIST_BYTES = 512 * 1024; // 512 KB per entry safety cap
 
 // Slow-changing public reference endpoints that benefit from cross-reload persistence
 const AUTO_PERSIST_PATTERNS = [
-  'apicountries.com',
   'cdn.jsdelivr.net/npm/world-countries',
+  'raw.githubusercontent.com/mledoze/countries',
   'en.wikipedia.org/api/rest_v1/page/summary',
-  'api.frankfurter.app',
+  'api.frankfurter.dev',
+  'open.er-api.com',
 ];
 
 function isStorageAvailable() {
