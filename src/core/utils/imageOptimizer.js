@@ -1,16 +1,35 @@
 // Enterprise image URL optimization, responsive srcSet generation, and bounded LRU preloading.
 
+// Official Wikimedia Foundation thumbnail bucket widths (https://w.wiki/GHai).
+// Requesting non-bucket widths like 320px or 640px returns HTTP 400 on thumb.wikimedia.org.
+export const WIKIMEDIA_STANDARD_WIDTHS = [250, 330, 500, 960, 1280, 1920];
+
 export const IMAGE_SIZE_WIDTHS = {
-  thumb: 320,
-  card: 640,
+  thumb: 330,
+  card: 500,
   hero: 1280,
 };
 
 export const RESPONSIVE_SRCSET_WIDTHS = {
-  thumb: [320, 640],
-  card: [320, 640, 960],
-  hero: [320, 640, 960, 1280],
+  thumb: [250, 330, 500],
+  card: [330, 500, 960],
+  hero: [500, 960, 1280],
 };
+
+export function snapWikimediaWidth(width) {
+  const numeric = Math.round(Number(width));
+  if (!Number.isFinite(numeric) || numeric <= 0) return IMAGE_SIZE_WIDTHS.card;
+  let closest = WIKIMEDIA_STANDARD_WIDTHS[0];
+  let minDiff = Math.abs(numeric - closest);
+  for (const bucket of WIKIMEDIA_STANDARD_WIDTHS) {
+    const diff = Math.abs(numeric - bucket);
+    if (diff < minDiff) {
+      minDiff = diff;
+      closest = bucket;
+    }
+  }
+  return closest;
+}
 
 export const DEFAULT_IMAGE_SIZES = {
   thumb: '(max-width: 640px) 80px, 120px',
@@ -21,6 +40,18 @@ export const DEFAULT_IMAGE_SIZES = {
 const WIKIMEDIA_THUMB_HOSTS = new Set(['upload.wikimedia.org', 'thumb.wikimedia.org']);
 const WIKIMEDIA_THUMB_SEGMENT_RE = /^((?:[a-z0-9]+-)*)\d+px-/i;
 const SPECIAL_FILEPATH_RE = /^\/wiki\/Special:FilePath\/.+/i;
+
+function isWikimediaUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    return (
+      WIKIMEDIA_THUMB_HOSTS.has(parsed.hostname) ||
+      (parsed.hostname === 'commons.wikimedia.org' && SPECIAL_FILEPATH_RE.test(parsed.pathname))
+    );
+  } catch {
+    return false;
+  }
+}
 
 const MAX_PRELOAD_CACHE_SIZE = 120;
 const MAX_CONCURRENT_PRELOADS = 4;
@@ -130,14 +161,16 @@ export function optimizeImageUrlAtWidth(rawUrl, targetWidth) {
     }
 
     // 2. Wikimedia upload & thumb CDN optimizer (upload.wikimedia.org + thumb.wikimedia.org)
+    // Always snap to Wikimedia's official thumbnail buckets (250/330/500/960/1280/1920) to avoid HTTP 400.
     if (WIKIMEDIA_THUMB_HOSTS.has(parsed.hostname)) {
-      const rewrittenPath = rewriteWikimediaThumbPath(parsed.pathname, width);
+      const wikiWidth = snapWikimediaWidth(width);
+      const rewrittenPath = rewriteWikimediaThumbPath(parsed.pathname, wikiWidth);
       if (rewrittenPath) {
         parsed.pathname = rewrittenPath;
         return parsed.toString();
       }
       if (parsed.searchParams.has('width')) {
-        parsed.searchParams.set('width', String(width));
+        parsed.searchParams.set('width', String(wikiWidth));
         return parsed.toString();
       }
       return trimmed;
@@ -145,7 +178,7 @@ export function optimizeImageUrlAtWidth(rawUrl, targetWidth) {
 
     // 3. Wikimedia Commons Special:FilePath redirect optimizer
     if (parsed.hostname === 'commons.wikimedia.org' && SPECIAL_FILEPATH_RE.test(parsed.pathname)) {
-      parsed.searchParams.set('width', String(width));
+      parsed.searchParams.set('width', String(snapWikimediaWidth(width)));
       return parsed.toString();
     }
 
@@ -171,7 +204,8 @@ export function generateImageSrcSet(rawUrl, size = 'card') {
     const candidateUrl = optimizeImageUrlAtWidth(rawUrl, width);
     if (!candidateUrl || seen.has(candidateUrl)) continue;
     seen.add(candidateUrl);
-    candidates.push(`${candidateUrl} ${width}w`);
+    const descriptorWidth = isWikimediaUrl(rawUrl) ? snapWikimediaWidth(width) : width;
+    candidates.push(`${candidateUrl} ${descriptorWidth}w`);
   }
 
   return candidates.join(', ');

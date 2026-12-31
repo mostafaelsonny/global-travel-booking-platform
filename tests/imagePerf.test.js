@@ -2,6 +2,8 @@ import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   IMAGE_SIZE_WIDTHS,
+  WIKIMEDIA_STANDARD_WIDTHS,
+  snapWikimediaWidth,
   optimizeImageUrl,
   optimizeImageUrlAtWidth,
   generateImageSrcSet,
@@ -14,22 +16,29 @@ import {
 } from '../src/core/utils/imageOptimizer.js';
 
 describe('Image Optimizer — URL Rewriting Across All 4 CDN Patterns', () => {
-  it('rewrites thumb.wikimedia.org to exact thumb/card/hero widths', () => {
+  it('rewrites thumb.wikimedia.org to official Wikimedia bucket widths (330/500/1280) and snaps non-bucket widths', () => {
     const raw =
       'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a8/Tour_Eiffel_Wikimedia_Commons.jpg/1600px-Tour_Eiffel_Wikimedia_Commons.jpg';
 
     assert.equal(
       optimizeImageUrl(raw, 'thumb'),
-      'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a8/Tour_Eiffel_Wikimedia_Commons.jpg/320px-Tour_Eiffel_Wikimedia_Commons.jpg'
+      'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a8/Tour_Eiffel_Wikimedia_Commons.jpg/330px-Tour_Eiffel_Wikimedia_Commons.jpg'
     );
     assert.equal(
       optimizeImageUrl(raw, 'card'),
-      'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a8/Tour_Eiffel_Wikimedia_Commons.jpg/640px-Tour_Eiffel_Wikimedia_Commons.jpg'
+      'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a8/Tour_Eiffel_Wikimedia_Commons.jpg/500px-Tour_Eiffel_Wikimedia_Commons.jpg'
     );
     assert.equal(
       optimizeImageUrl(raw, 'hero'),
       'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a8/Tour_Eiffel_Wikimedia_Commons.jpg/1280px-Tour_Eiffel_Wikimedia_Commons.jpg'
     );
+    // Regression guard: non-bucket widths 320 and 640 (which trigger HTTP 400 on Wikimedia) MUST snap cleanly
+    assert.equal(snapWikimediaWidth(320), 330);
+    assert.equal(snapWikimediaWidth(640), 500);
+    assert.ok(WIKIMEDIA_STANDARD_WIDTHS.includes(snapWikimediaWidth(320)));
+    assert.ok(WIKIMEDIA_STANDARD_WIDTHS.includes(snapWikimediaWidth(640)));
+    assert.ok(optimizeImageUrlAtWidth(raw, 320).includes('/330px-'));
+    assert.ok(optimizeImageUrlAtWidth(raw, 640).includes('/500px-'));
   });
 
   it('rewrites upload.wikimedia.org thumbnails (including multi-token prefixes) and leaves originals intact', () => {
@@ -42,11 +51,11 @@ describe('Image Optimizer — URL Rewriting Across All 4 CDN Patterns', () => {
 
     assert.equal(
       optimizeImageUrl(thumb, 'thumb'),
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/d/de/Colosseo_2020.jpg/320px-Colosseo_2020.jpg'
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/d/de/Colosseo_2020.jpg/330px-Colosseo_2020.jpg'
     );
     assert.equal(
       optimizeImageUrl(thumb, 'card'),
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/d/de/Colosseo_2020.jpg/640px-Colosseo_2020.jpg'
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/d/de/Colosseo_2020.jpg/500px-Colosseo_2020.jpg'
     );
     assert.equal(
       optimizeImageUrl(thumb, 'hero'),
@@ -54,13 +63,13 @@ describe('Image Optimizer — URL Rewriting Across All 4 CDN Patterns', () => {
     );
     assert.equal(
       optimizeImageUrl(lossy, 'card'),
-      'https://upload.wikimedia.org/wikipedia/commons/thumb/1/12/Petra.tif/lossy-page1-640px-Petra.tif.jpg'
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/1/12/Petra.tif/lossy-page1-500px-Petra.tif.jpg'
     );
     assert.equal(optimizeImageUrl(original, 'card'), original);
     assert.equal(isOptimizableImageUrl(original), false);
   });
 
-  it('rewrites commons.wikimedia.org/wiki/Special:FilePath width parameter', () => {
+  it('rewrites commons.wikimedia.org/wiki/Special:FilePath width parameter using Wikimedia buckets', () => {
     const withWidth =
       'https://commons.wikimedia.org/wiki/Special:FilePath/Eiffel_Tower.jpg?width=2000';
     const withoutWidth =
@@ -68,11 +77,11 @@ describe('Image Optimizer — URL Rewriting Across All 4 CDN Patterns', () => {
 
     assert.equal(
       optimizeImageUrl(withWidth, 'thumb'),
-      'https://commons.wikimedia.org/wiki/Special:FilePath/Eiffel_Tower.jpg?width=320'
+      'https://commons.wikimedia.org/wiki/Special:FilePath/Eiffel_Tower.jpg?width=330'
     );
     assert.equal(
       optimizeImageUrl(withWidth, 'card'),
-      'https://commons.wikimedia.org/wiki/Special:FilePath/Eiffel_Tower.jpg?width=640'
+      'https://commons.wikimedia.org/wiki/Special:FilePath/Eiffel_Tower.jpg?width=500'
     );
     assert.equal(
       optimizeImageUrl(withWidth, 'hero'),
@@ -80,7 +89,7 @@ describe('Image Optimizer — URL Rewriting Across All 4 CDN Patterns', () => {
     );
     assert.equal(
       optimizeImageUrl(withoutWidth, 'card'),
-      'https://commons.wikimedia.org/wiki/Special:FilePath/Santorini_Oia.jpg?width=640'
+      'https://commons.wikimedia.org/wiki/Special:FilePath/Santorini_Oia.jpg?width=500'
     );
   });
 
@@ -115,25 +124,25 @@ describe('Image Optimizer — URL Rewriting Across All 4 CDN Patterns', () => {
 });
 
 describe('Image Optimizer — Responsive srcSet & sizes Generation', () => {
-  it('generates tier-appropriate responsive srcSet for thumb.wikimedia.org', () => {
+  it('generates tier-appropriate responsive srcSet for thumb.wikimedia.org using valid buckets', () => {
     const url =
       'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a8/Kyoto.jpg/960px-Kyoto.jpg';
 
     const thumbSet = generateImageSrcSet(url, 'thumb');
-    assert.ok(thumbSet.includes('/320px-Kyoto.jpg 320w'));
-    assert.ok(thumbSet.includes('/640px-Kyoto.jpg 640w'));
+    assert.ok(thumbSet.includes('/250px-Kyoto.jpg 250w'));
+    assert.ok(thumbSet.includes('/330px-Kyoto.jpg 330w'));
+    assert.ok(thumbSet.includes('/500px-Kyoto.jpg 500w'));
     assert.ok(!thumbSet.includes('1280w'));
 
     const cardSet = generateImageSrcSet(url, 'card');
-    assert.ok(cardSet.includes('/320px-Kyoto.jpg 320w'));
-    assert.ok(cardSet.includes('/640px-Kyoto.jpg 640w'));
+    assert.ok(cardSet.includes('/330px-Kyoto.jpg 330w'));
+    assert.ok(cardSet.includes('/500px-Kyoto.jpg 500w'));
     assert.ok(cardSet.includes('/960px-Kyoto.jpg 960w'));
     assert.ok(!cardSet.includes('1280w'));
 
     const heroProps = getResponsiveImageProps(url, 'hero');
     assert.ok(heroProps.src.includes('/1280px-Kyoto.jpg'));
-    assert.ok(heroProps.srcSet.includes('/320px-Kyoto.jpg 320w'));
-    assert.ok(heroProps.srcSet.includes('/640px-Kyoto.jpg 640w'));
+    assert.ok(heroProps.srcSet.includes('/500px-Kyoto.jpg 500w'));
     assert.ok(heroProps.srcSet.includes('/960px-Kyoto.jpg 960w'));
     assert.ok(heroProps.srcSet.includes('/1280px-Kyoto.jpg 1280w'));
     assert.ok(heroProps.sizes.includes('1280px'));
@@ -148,19 +157,17 @@ describe('Image Optimizer — Responsive srcSet & sizes Generation', () => {
       'https://images.unsplash.com/photo-1507525428034-b723cf961d3e';
 
     const uploadSet = generateImageSrcSet(uploadUrl, 'card');
-    assert.ok(uploadSet.includes('/320px-Alps.jpg 320w'));
-    assert.ok(uploadSet.includes('/640px-Alps.jpg 640w'));
+    assert.ok(uploadSet.includes('/330px-Alps.jpg 330w'));
+    assert.ok(uploadSet.includes('/500px-Alps.jpg 500w'));
     assert.ok(uploadSet.includes('/960px-Alps.jpg 960w'));
 
     const fpSet = generateImageSrcSet(filePathUrl, 'hero');
-    assert.ok(fpSet.includes('?width=320 320w'));
-    assert.ok(fpSet.includes('?width=640 640w'));
+    assert.ok(fpSet.includes('?width=500 500w'));
     assert.ok(fpSet.includes('?width=960 960w'));
     assert.ok(fpSet.includes('?width=1280 1280w'));
 
     const unsplashSet = generateImageSrcSet(unsplashUrl, 'hero');
-    assert.ok(unsplashSet.includes('w=320&q=75 320w'));
-    assert.ok(unsplashSet.includes('w=640&q=75 640w'));
+    assert.ok(unsplashSet.includes('w=500&q=75 500w'));
     assert.ok(unsplashSet.includes('w=960&q=75 960w'));
     assert.ok(unsplashSet.includes('w=1280&q=75 1280w'));
 

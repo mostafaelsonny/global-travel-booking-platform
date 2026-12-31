@@ -73,6 +73,7 @@ export default function SmartImage({
   const [fallbackState, setFallbackState] = useState({
     key: cacheKey,
     url: null,
+    useRawSrc: false,
     failed: false,
   });
   const [loadedSrc, setLoadedSrc] = useState(null);
@@ -80,7 +81,9 @@ export default function SmartImage({
   const shouldLoad = isEager || isInView;
 
   const activeState =
-    fallbackState.key === cacheKey ? fallbackState : { key: cacheKey, url: null, failed: false };
+    fallbackState.key === cacheKey
+      ? fallbackState
+      : { key: cacheKey, url: null, useRawSrc: false, failed: false };
 
   const cachedFallbackUrl =
     !src && normalizedQuery ? resolvedPhotoCache.get(normalizedQuery) || null : null;
@@ -130,14 +133,13 @@ export default function SmartImage({
   }, [shouldLoad, src, fallbackQuery, normalizedQuery, cachedFallbackUrl, cacheKey]);
 
   const rawSrc = activeState.url || src || cachedFallbackUrl || '';
-  const {
-    src: optimizedSrc,
-    srcSet,
-    sizes: computedSizes,
-  } = useMemo(
+  const responsive = useMemo(
     () => getResponsiveImageProps(rawSrc, size, sizes),
     [rawSrc, size, sizes]
   );
+  const optimizedSrc = activeState.useRawSrc ? rawSrc : responsive.src;
+  const srcSet = activeState.useRawSrc ? undefined : responsive.srcSet;
+  const computedSizes = activeState.useRawSrc ? undefined : responsive.sizes;
 
   const isLoaded = isEager || (Boolean(optimizedSrc) && loadedSrc === optimizedSrc);
 
@@ -149,6 +151,18 @@ export default function SmartImage({
   };
 
   const handleError = async (event) => {
+    // First defense: if an optimized width/srcSet candidate failed (e.g. smaller source file),
+    // retry the exact verified rawSrc without srcSet before giving up or hitting fallback APIs.
+    if (!activeState.useRawSrc && rawSrc && (responsive.src !== rawSrc || responsive.srcSet)) {
+      setFallbackState({
+        key: cacheKey,
+        url: activeState.url,
+        useRawSrc: true,
+        failed: false,
+      });
+      return;
+    }
+
     const alreadyTriedFallback = Boolean(activeState.url) || (!src && Boolean(cachedFallbackUrl));
 
     if (!alreadyTriedFallback && normalizedQuery) {
@@ -156,7 +170,7 @@ export default function SmartImage({
       if (cached) {
         const optimizedCached = optimizeImageUrl(cached, size);
         if (optimizedCached && optimizedCached !== optimizedSrc) {
-          setFallbackState({ key: cacheKey, url: cached, failed: false });
+          setFallbackState({ key: cacheKey, url: cached, useRawSrc: false, failed: false });
           return;
         }
       }
@@ -166,7 +180,7 @@ export default function SmartImage({
         resolvedPhotoCache.set(normalizedQuery, wikiUrl);
         const optimizedWiki = optimizeImageUrl(wikiUrl, size);
         if (optimizedWiki && optimizedWiki !== optimizedSrc) {
-          setFallbackState({ key: cacheKey, url: wikiUrl, failed: false });
+          setFallbackState({ key: cacheKey, url: wikiUrl, useRawSrc: false, failed: false });
           return;
         }
       }
@@ -174,7 +188,7 @@ export default function SmartImage({
       resolvedPhotoCache.delete(normalizedQuery);
     }
 
-    setFallbackState({ key: cacheKey, url: null, failed: true });
+    setFallbackState({ key: cacheKey, url: null, useRawSrc: false, failed: true });
     onError?.(event);
   };
 
