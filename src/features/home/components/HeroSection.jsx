@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { FiArrowRight } from 'react-icons/fi';
@@ -38,15 +38,7 @@ function optimizeHeroSlideUrl(rawUrl) {
 }
 
 export default function HeroSection() {
-  const lang = useI18nStore((s) => s.lang);
-  const rawT = useI18nStore((s) => s.t);
-  const t = useCallback(
-    (path, params) => {
-      void lang;
-      return rawT(path, params);
-    },
-    [lang, rawT]
-  );
+  const t = useI18nStore((s) => s.t);
 
   const featuredTours = useDestinationStore((s) => s.featuredTours);
   const toursLoading = useDestinationStore((s) => s.toursLoading);

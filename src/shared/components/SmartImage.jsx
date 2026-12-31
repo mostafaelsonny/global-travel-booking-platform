@@ -1,62 +1,13 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { wikiMediaApi } from '@core/api/wikiMediaApi';
+import {
+  createLruCache,
+  optimizeImageUrl,
+  getResponsiveImageProps,
+} from '@core/utils/imageOptimizer';
 
-// Module-level cache for resolved Wikimedia fallback queries (instant re-renders across pages)
-const resolvedPhotoCache = new Map();
-const MAX_PHOTO_CACHE_SIZE = 300;
-
-const SIZE_WIDTHS = {
-  thumb: { unsplash: 360, wiki: 320 },
-  card: { unsplash: 800, wiki: 640 },
-  hero: { unsplash: 1440, wiki: 1280 },
-};
-
-function cacheResolvedPhoto(queryKey, url) {
-  if (!queryKey || !url) return;
-  if (resolvedPhotoCache.size >= MAX_PHOTO_CACHE_SIZE && !resolvedPhotoCache.has(queryKey)) {
-    const oldest = resolvedPhotoCache.keys().next().value;
-    if (oldest !== undefined) resolvedPhotoCache.delete(oldest);
-  }
-  resolvedPhotoCache.set(queryKey, url);
-}
-
-function optimizeImageUrl(rawUrl, size = 'card') {
-  if (!rawUrl || typeof rawUrl !== 'string') return '';
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return '';
-
-  const dims = SIZE_WIDTHS[size] || SIZE_WIDTHS.card;
-
-  try {
-    const parsed = new URL(trimmed);
-
-    // 1. Unsplash optimizer: compress raw multi-MB photos by 85-90%
-    if (parsed.hostname === 'images.unsplash.com' && parsed.pathname.startsWith('/photo-')) {
-      const existingWidth = Number(parsed.searchParams.get('w'));
-      if (!parsed.searchParams.has('w')) {
-        parsed.searchParams.set('auto', 'format');
-        parsed.searchParams.set('fit', 'crop');
-        parsed.searchParams.set('w', String(dims.unsplash));
-        parsed.searchParams.set('q', '75');
-      } else if (Number.isFinite(existingWidth) && existingWidth > dims.unsplash) {
-        parsed.searchParams.set('w', String(dims.unsplash));
-        if (!parsed.searchParams.has('auto')) parsed.searchParams.set('auto', 'format');
-        if (!parsed.searchParams.has('q')) parsed.searchParams.set('q', '75');
-      }
-      return parsed.toString();
-    }
-
-    // 2. Wikimedia thumbnail width selector (320px thumb / 640px card / 1280px hero)
-    if (parsed.hostname === 'upload.wikimedia.org' && /\/\d+px-/.test(parsed.pathname)) {
-      parsed.pathname = parsed.pathname.replace(/\/\d+px-/, `/${dims.wiki}px-`);
-      return parsed.toString();
-    }
-
-    return trimmed;
-  } catch {
-    return trimmed;
-  }
-}
+// Module-level bounded LRU cache for resolved Wikimedia fallback queries (instant re-renders across pages)
+const resolvedPhotoCache = createLruCache(300);
 
 // Separate wrapper layout classes from inner <img> object-fit/hover-transform classes
 function splitImageClasses(className = '') {
@@ -103,10 +54,13 @@ export default function SmartImage({
   alt = '',
   fallbackQuery = '',
   size = 'card',
+  sizes,
   className = '',
   loading = 'lazy',
   fetchPriority,
   style,
+  onLoad,
+  onError,
 }) {
   const isEager = loading === 'eager';
   const normalizedQuery = fallbackQuery ? fallbackQuery.trim().toLowerCase() : '';
@@ -161,7 +115,7 @@ export default function SmartImage({
     wikiMediaApi.getDestinationPhoto(fallbackQuery).then((url) => {
       if (!active) return;
       if (url) {
-        cacheResolvedPhoto(normalizedQuery, url);
+        resolvedPhotoCache.set(normalizedQuery, url);
       }
       setFallbackState({
         key: cacheKey,
@@ -176,16 +130,25 @@ export default function SmartImage({
   }, [shouldLoad, src, fallbackQuery, normalizedQuery, cachedFallbackUrl, cacheKey]);
 
   const rawSrc = activeState.url || src || cachedFallbackUrl || '';
-  const optimizedSrc = rawSrc ? optimizeImageUrl(rawSrc, size) : '';
+  const {
+    src: optimizedSrc,
+    srcSet,
+    sizes: computedSizes,
+  } = useMemo(
+    () => getResponsiveImageProps(rawSrc, size, sizes),
+    [rawSrc, size, sizes]
+  );
+
   const isLoaded = isEager || (Boolean(optimizedSrc) && loadedSrc === optimizedSrc);
 
-  const handleLoad = () => {
+  const handleLoad = (event) => {
     if (optimizedSrc) {
       setLoadedSrc(optimizedSrc);
     }
+    onLoad?.(event);
   };
 
-  const handleError = async () => {
+  const handleError = async (event) => {
     const alreadyTriedFallback = Boolean(activeState.url) || (!src && Boolean(cachedFallbackUrl));
 
     if (!alreadyTriedFallback && normalizedQuery) {
@@ -200,7 +163,7 @@ export default function SmartImage({
 
       const wikiUrl = await wikiMediaApi.getDestinationPhoto(fallbackQuery);
       if (wikiUrl) {
-        cacheResolvedPhoto(normalizedQuery, wikiUrl);
+        resolvedPhotoCache.set(normalizedQuery, wikiUrl);
         const optimizedWiki = optimizeImageUrl(wikiUrl, size);
         if (optimizedWiki && optimizedWiki !== optimizedSrc) {
           setFallbackState({ key: cacheKey, url: wikiUrl, failed: false });
@@ -212,6 +175,7 @@ export default function SmartImage({
     }
 
     setFallbackState({ key: cacheKey, url: null, failed: true });
+    onError?.(event);
   };
 
   // Permanent failure or neither src nor fallbackQuery provided
@@ -253,6 +217,8 @@ export default function SmartImage({
       )}
       <img
         src={optimizedSrc}
+        srcSet={srcSet}
+        sizes={computedSizes}
         alt={alt}
         loading={loading}
         decoding="async"

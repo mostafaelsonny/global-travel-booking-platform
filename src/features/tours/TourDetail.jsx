@@ -9,6 +9,7 @@ import {
   FiUsers,
   FiCheck,
   FiChevronLeft,
+  FiChevronRight,
   FiShield,
   FiAward,
   FiArrowRight,
@@ -32,6 +33,7 @@ import {
   calculateCancellationRefund,
 } from '@core/utils/cancellationPolicy';
 import { getDepartureAvailableSeats } from '@core/services/departureService';
+import { preloadImageUrl } from '@core/utils/imageOptimizer';
 import DepartureCalendar from './components/DepartureCalendar';
 import DestinationInsights from './components/DestinationInsights';
 import TourReviews from './components/TourReviews';
@@ -88,6 +90,74 @@ export default function TourDetail() {
     };
   }, [id, tours, toursLoading, getTourById]);
 
+  const allImages = useMemo(() => {
+    if (!liveTour) return [];
+    const raw = [
+      liveTour.image,
+      ...(Array.isArray(liveTour.gallery) ? liveTour.gallery : []),
+    ];
+    const seen = new Set();
+    const unique = [];
+    for (const item of raw) {
+      if (typeof item !== 'string') continue;
+      const trimmed = item.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      unique.push(trimmed);
+    }
+    return unique;
+  }, [liveTour]);
+
+  const safeSelectedImage =
+    allImages.length > 0 ? Math.min(selectedImage, allImages.length - 1) : 0;
+
+  const goToPrevImage = useCallback(() => {
+    if (allImages.length <= 1) return;
+    setImageState((prev) => {
+      const current = prev.id === id ? prev.index : 0;
+      return { id, index: (current - 1 + allImages.length) % allImages.length };
+    });
+  }, [allImages.length, id]);
+
+  const goToNextImage = useCallback(() => {
+    if (allImages.length <= 1) return;
+    setImageState((prev) => {
+      const current = prev.id === id ? prev.index : 0;
+      return { id, index: (current + 1) % allImages.length };
+    });
+  }, [allImages.length, id]);
+
+  useEffect(() => {
+    if (allImages.length <= 1) return;
+    const onKeyDown = (e) => {
+      const tag = e.target?.tagName?.toLowerCase();
+      if (
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        e.target?.isContentEditable
+      ) {
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        goToNextImage();
+      } else if (e.key === 'ArrowLeft') {
+        goToPrevImage();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [allImages.length, goToNextImage, goToPrevImage]);
+
+  // Smart next-image preloading: preload ONLY the single upcoming gallery photo
+  useEffect(() => {
+    if (allImages.length <= 1) return;
+    const nextUrl = allImages[(safeSelectedImage + 1) % allImages.length];
+    if (nextUrl) {
+      preloadImageUrl(nextUrl, 'hero');
+    }
+  }, [allImages, safeSelectedImage]);
+
   useEffect(() => {
     if (notFound) {
       navigate('/tours', { replace: true });
@@ -132,10 +202,6 @@ export default function TourDetail() {
   });
 
   const discountPct = getDiscountPercent(liveTour);
-  const allImages = [
-    liveTour.image,
-    ...(Array.isArray(liveTour.gallery) ? liveTour.gallery : []),
-  ].filter(Boolean);
   const includesList = Array.isArray(liveTour.includes) ? liveTour.includes : [];
   const itineraryList = Array.isArray(liveTour.itinerary) ? liveTour.itinerary : [];
 
@@ -222,20 +288,48 @@ export default function TourDetail() {
             <AnimatedSection>
               <div className="rounded-2xl overflow-hidden relative h-[380px] md:h-[500px] bg-surface-subtle border border-line">
                 <motion.div
-                  key={selectedImage}
+                  key={safeSelectedImage}
                   initial={{ opacity: 0.4 }}
                   animate={{ opacity: 1 }}
                   className="w-full h-full"
                 >
                   <SmartImage
-                    src={allImages[selectedImage] || ''}
+                    src={allImages[safeSelectedImage] || ''}
                     alt={liveTour.title}
                     fallbackQuery={liveTour.city || liveTour.country || liveTour.title}
+                    size="hero"
                     loading="eager"
+                    fetchPriority="high"
                     className="w-full h-full object-cover"
                   />
                 </motion.div>
                 <div className="absolute inset-0 bg-gradient-to-t from-[#141210]/40 to-transparent pointer-events-none" />
+                {allImages.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      aria-label={isAr ? 'الصورة السابقة' : 'Previous photo'}
+                      onClick={goToPrevImage}
+                      className="absolute start-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full photo-glass flex items-center justify-center hover:bg-white/25 transition-colors cursor-pointer"
+                    >
+                      <FiChevronLeft className="w-5 h-5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={isAr ? 'الصورة التالية' : 'Next photo'}
+                      onClick={goToNextImage}
+                      className="absolute end-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full photo-glass flex items-center justify-center hover:bg-white/25 transition-colors cursor-pointer"
+                    >
+                      <FiChevronRight className="w-5 h-5" />
+                    </button>
+                    <div
+                      aria-live="polite"
+                      className="absolute bottom-4 end-4 px-3 py-1 rounded-full photo-glass text-xs font-semibold tabular-nums"
+                    >
+                      {safeSelectedImage + 1} / {allImages.length}
+                    </div>
+                  </>
+                )}
                 {user && (
                   <button
                     type="button"
@@ -256,11 +350,13 @@ export default function TourDetail() {
                 <div className="flex gap-3 mt-3 overflow-x-auto scrollbar-hide">
                   {allImages.map((img, i) => (
                     <button
-                      key={`${img}-${i}`}
+                      key={img}
                       type="button"
                       onClick={() => setSelectedImage(i)}
+                      aria-label={`${liveTour.title} ${i + 1}`}
+                      aria-current={i === safeSelectedImage ? 'true' : undefined}
                       className={`shrink-0 w-20 h-16 rounded-lg overflow-hidden border-2 transition-all cursor-pointer ${
-                        i === selectedImage
+                        i === safeSelectedImage
                           ? 'border-brand'
                           : 'border-transparent opacity-65 hover:opacity-100'
                       }`}
@@ -269,6 +365,8 @@ export default function TourDetail() {
                         src={img}
                         alt={`${liveTour.title} ${i + 1}`}
                         fallbackQuery={liveTour.city || liveTour.country}
+                        size="thumb"
+                        loading="lazy"
                         className="w-full h-full object-cover"
                       />
                     </button>

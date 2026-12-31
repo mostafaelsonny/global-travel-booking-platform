@@ -36,10 +36,10 @@ export default function Contact() {
   };
 
   const infoCards = [
-    { icon: FiMail, label: t('contact.info.email'), value: 'hello@sonnytravel.com', sub: t('contact.info.emailSub') },
-    { icon: FiPhone, label: t('contact.info.phone'), value: '+1 (555) 123-4567', sub: t('contact.info.phoneSub') },
-    { icon: FiMapPin, label: t('contact.info.office'), value: t('contact.info.officeVal'), sub: t('contact.info.officeSub') },
-    { icon: FiClock, label: t('contact.info.hours'), value: t('contact.info.hoursVal'), sub: t('contact.info.hoursSub') },
+    { id: 'email', icon: FiMail, label: t('contact.info.email'), value: 'hello@sonnytravel.com', sub: t('contact.info.emailSub') },
+    { id: 'phone', icon: FiPhone, label: t('contact.info.phone'), value: '+1 (555) 123-4567', sub: t('contact.info.phoneSub') },
+    { id: 'office', icon: FiMapPin, label: t('contact.info.office'), value: t('contact.info.officeVal'), sub: t('contact.info.officeSub') },
+    { id: 'hours', icon: FiClock, label: t('contact.info.hours'), value: t('contact.info.hoursVal'), sub: t('contact.info.hoursSub') },
   ];
 
   return (
@@ -61,7 +61,7 @@ export default function Contact() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           <div className="space-y-4">
             {infoCards.map((item, i) => (
-              <AnimatedSection key={item.label} delay={i * 0.06} variant="fadeLeft">
+              <AnimatedSection key={item.id} delay={i * 0.06} variant="fadeLeft">
                 <div className="editorial-card rounded-2xl p-5 flex items-start gap-4">
                   <div className="w-11 h-11 rounded-xl bg-brand-soft flex items-center justify-center shrink-0">
                     <item.icon className="w-5 h-5 text-brand" />

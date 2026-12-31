@@ -381,15 +381,7 @@ export default function ToursMapView({ tours = [] }) {
     [currency, rate, rawFormatPrice]
   );
 
-  const lang = useI18nStore((s) => s.lang);
-  const rawT = useI18nStore((s) => s.t);
-  const t = useCallback(
-    (path, params) => {
-      void lang;
-      return rawT(path, params);
-    },
-    [lang, rawT]
-  );
+  const t = useI18nStore((s) => s.t);
 
   // Resolve coordinates & gently spread markers sharing identical coordinates
   const positionedTours = useMemo(() => {

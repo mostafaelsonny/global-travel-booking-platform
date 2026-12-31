@@ -8,6 +8,7 @@ export default function Footer() {
 
   const footerLinks = [
     {
+      id: 'destinations',
       title: t('footer.destinations'),
       links: [
         { label: t('home.continents.Europe'), path: '/tours?continent=Europe' },
@@ -18,6 +19,7 @@ export default function Footer() {
       ],
     },
     {
+      id: 'company',
       title: t('footer.company'),
       links: [
         { label: t('nav.about'), path: '/about' },
@@ -27,6 +29,7 @@ export default function Footer() {
       ],
     },
     {
+      id: 'account',
       title: t('footer.account'),
       links: [
         { label: t('nav.profile'), path: '/profile' },
@@ -80,7 +83,7 @@ export default function Footer() {
 
           {/* Link Columns */}
           {footerLinks.map((col) => (
-            <div key={col.title}>
+            <div key={col.id}>
               <h4 className="text-xs font-semibold text-ink uppercase tracking-[0.16em] mb-4">
                 {col.title}
               </h4>

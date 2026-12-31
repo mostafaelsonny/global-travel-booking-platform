@@ -14,10 +14,10 @@ export default function About() {
   const pillars = t('about.pillars');
 
   const liveStats = [
-    { n: countries.length || '195+', l: t('home.stats.countries') },
-    { n: tours.length, l: t('home.stats.tours') },
-    { n: tours.reduce((s, item) => s + (Number(item.seatsLeft) || 0), 0), l: t('home.stats.seats') },
-    { n: reviews.length, l: t('home.stats.reviews') },
+    { id: 'countries', n: countries.length || '195+', l: t('home.stats.countries') },
+    { id: 'tours', n: tours.length, l: t('home.stats.tours') },
+    { id: 'seats', n: tours.reduce((s, item) => s + (Number(item.seatsLeft) || 0), 0), l: t('home.stats.seats') },
+    { id: 'reviews', n: reviews.length, l: t('home.stats.reviews') },
   ];
 
   return (
@@ -55,7 +55,7 @@ export default function About() {
             values.map((v, i) => {
               const Icon = VALUE_ICONS[i % VALUE_ICONS.length];
               return (
-                <AnimatedSection key={v.title} delay={i * 0.06} variant="scale">
+                <AnimatedSection key={i} delay={i * 0.06} variant="scale">
                   <div className="editorial-card rounded-2xl p-6 text-center h-full">
                     <div className="w-14 h-14 mx-auto mb-4 rounded-xl bg-brand-soft flex items-center justify-center">
                       <Icon className="w-6 h-6 text-brand" />
@@ -73,7 +73,7 @@ export default function About() {
       <div className="bg-surface-alt border-y border-line py-16 px-4">
         <div className="max-w-4xl mx-auto grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
           {liveStats.map((s, i) => (
-            <AnimatedSection key={s.l} delay={i * 0.06}>
+            <AnimatedSection key={s.id} delay={i * 0.06}>
               <div className="text-3xl font-display font-bold text-brand">{s.n}</div>
               <div className="text-xs uppercase tracking-wider text-ink-muted mt-1">{s.l}</div>
             </AnimatedSection>

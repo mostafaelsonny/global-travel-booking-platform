@@ -151,15 +151,7 @@ export default function PopularToursSection() {
     [currency, rate, rawFormatPrice]
   );
 
-  const lang = useI18nStore((s) => s.lang);
-  const rawT = useI18nStore((s) => s.t);
-  const t = useCallback(
-    (path, params) => {
-      void lang;
-      return rawT(path, params);
-    },
-    [lang, rawT]
-  );
+  const t = useI18nStore((s) => s.t);
 
   const navigate = useNavigate();
 

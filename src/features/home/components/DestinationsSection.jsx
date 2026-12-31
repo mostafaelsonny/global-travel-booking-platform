@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, memo } from 'react';
+import { useState, useMemo, memo } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import AnimatedSection from '@shared/components/AnimatedSection';
@@ -62,15 +62,7 @@ export default function DestinationsSection() {
   const countries = useDestinationStore((s) => s.countries);
   const countriesLoading = useDestinationStore((s) => s.countriesLoading);
 
-  const lang = useI18nStore((s) => s.lang);
-  const rawT = useI18nStore((s) => s.t);
-  const t = useCallback(
-    (path, params) => {
-      void lang;
-      return rawT(path, params);
-    },
-    [lang, rawT]
-  );
+  const t = useI18nStore((s) => s.t);
 
   const [activeContinent, setActiveContinent] = useState('All');
 

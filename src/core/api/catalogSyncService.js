@@ -1,6 +1,13 @@
 import { firestoreService } from '@core/firebase/firestore';
-import { countriesApi } from './countriesApi';
-import { wikiMediaApi, WORLD_LANDMARKS, isQualityLandmarkImage } from './wikiMediaApi';
+import { countriesApi } from './countriesApi.js';
+import {
+  wikiMediaApi,
+  WORLD_LANDMARKS,
+  isQualityLandmarkImage,
+  isSpecialFilePathUrl,
+  normalizeMediaUrlKey,
+  sanitizeDirectMediaUrl,
+} from './wikiMediaApi.js';
 
 export const VALID_CONTINENTS = [
   'Europe',
@@ -159,7 +166,10 @@ function buildDescription(landmark, summary, countryInfo) {
   return clampString(parts.join(' '), 4800);
 }
 
-export function buildTourDocument(landmark, { summary = null, countryInfo = null, galleryUrls = [], index = 0 } = {}) {
+export function buildTourDocument(
+  landmark,
+  { summary = null, countryInfo = null, galleryUrls = [], index = 0, usedMediaKeys = null } = {}
+) {
   const continent = VALID_CONTINENTS.includes(landmark.continent) ? landmark.continent : 'Europe';
   const category = VALID_CATEGORIES.includes(landmark.category) ? landmark.category : 'Cultural';
   const theme = CATEGORY_THEMES[category] || CATEGORY_THEMES.Cultural;
@@ -177,25 +187,30 @@ export function buildTourDocument(landmark, { summary = null, countryInfo = null
   const rating = Number((4.6 + (index % 5) * 0.1).toFixed(1));
   const reviews = 48 + ((index * 19) % 210);
 
-  const primaryImage =
-    summary?.thumbnail && summary.thumbnail.length <= 1000
-      ? summary.thumbnail
-      : galleryUrls[0] || '';
-
-  const cleanGallery = [];
-  const seen = new Set(primaryImage ? [primaryImage] : []);
+  // Deduplicate strictly by canonical media key (handles thumb vs full-size Wikimedia URLs)
+  // and guarantee gallery[0] === primaryImage with 3-4 distinct direct-CDN photos (never Special:FilePath).
   const candidateUrls = [
+    summary?.thumbnail,
     ...(Array.isArray(galleryUrls) ? galleryUrls : []),
     summary?.originalImage,
   ];
 
-  for (const url of candidateUrls) {
-    if (!url || typeof url !== 'string' || url.length > 1000 || seen.has(url)) continue;
+  const cleanGallery = [];
+  const seenKeys = new Set();
+
+  for (const rawUrl of candidateUrls) {
+    const url = sanitizeDirectMediaUrl(rawUrl);
+    if (!url || url.length > 1000) continue;
     if (!isQualityLandmarkImage({ url, title: landmark.name, requireLandscape: false })) continue;
-    seen.add(url);
+    const key = normalizeMediaUrlKey(url);
+    if (!key || seenKeys.has(key)) continue;
+    if (usedMediaKeys instanceof Set && usedMediaKeys.has(key)) continue;
+    seenKeys.add(key);
     cleanGallery.push(url);
-    if (cleanGallery.length >= 3) break;
+    if (cleanGallery.length >= 4) break;
   }
+
+  const primaryImage = cleanGallery[0] || '';
 
   return {
     title: clampString(`${landmark.name}: ${titleVariant}`, 200),
@@ -251,9 +266,31 @@ export function validateFirestoreTourPayload(payload) {
   }
   if (
     payload.image &&
-    (payload.image.length > 1000 || !/^https?:\/\//i.test(payload.image))
+    (payload.image.length > 1000 ||
+      !/^https?:\/\//i.test(payload.image) ||
+      isSpecialFilePathUrl(payload.image))
   ) {
     errors.push('image');
+  }
+  if (Array.isArray(payload.gallery)) {
+    const galKeys = new Set();
+    for (const url of payload.gallery) {
+      if (
+        typeof url !== 'string' ||
+        url.length > 1000 ||
+        !/^https?:\/\//i.test(url) ||
+        isSpecialFilePathUrl(url)
+      ) {
+        errors.push('gallery');
+        break;
+      }
+      const key = normalizeMediaUrlKey(url);
+      if (!key || galKeys.has(key)) {
+        errors.push('gallery_duplicate');
+        break;
+      }
+      galKeys.add(key);
+    }
   }
   if (!Number.isInteger(payload.reviews) || payload.reviews < 0) errors.push('reviews');
   if (typeof payload.rating !== 'number' || payload.rating < 0 || payload.rating > 5) {
@@ -312,6 +349,7 @@ export async function syncLiveToursCatalog({
   let skipped = 0;
   let failed = 0;
   const errors = [];
+  const globalUsedMediaKeys = new Set();
 
   for (let start = 0; start < targets.length; start += batchSize) {
     const chunk = targets.slice(start, start + batchSize);
@@ -325,23 +363,48 @@ export async function syncLiveToursCatalog({
             resolveCountryInfo(landmark.country, countryMap),
           ]);
 
-          let galleryUrls = [];
-          if (includeExtraGallery || !summary?.thumbnail) {
-            galleryUrls = await wikiMediaApi.getLandmarkAdditionalPhotos(
-              landmark,
-              summary?.thumbnail ? 2 : 3,
-              summary?.thumbnail || ''
-            );
+          const desiredTotal = includeExtraGallery ? 4 : 3;
+          const summaryUrl = sanitizeDirectMediaUrl(summary?.thumbnail || '');
+          const summaryKey = summaryUrl ? normalizeMediaUrlKey(summaryUrl) : '';
+          const canUseSummary = Boolean(
+            summaryUrl && summaryKey && !globalUsedMediaKeys.has(summaryKey)
+          );
+          if (canUseSummary) {
+            globalUsedMediaKeys.add(summaryKey);
           }
 
+          const neededExtras = canUseSummary ? desiredTotal - 1 : desiredTotal;
+          const excludeSnapshot = Array.from(globalUsedMediaKeys);
+          let galleryUrls = await wikiMediaApi.getLandmarkAdditionalPhotos(
+            landmark,
+            neededExtras + 2,
+            excludeSnapshot
+          );
+
+          // Atomically claim unique media keys so concurrent workers never duplicate a photo
+          const reservedGallery = [];
+          for (const url of galleryUrls) {
+            const key = normalizeMediaUrlKey(url);
+            if (!key || globalUsedMediaKeys.has(key)) continue;
+            globalUsedMediaKeys.add(key);
+            reservedGallery.push(url);
+            if (reservedGallery.length >= neededExtras) break;
+          }
+
+          const effectiveSummary = canUseSummary
+            ? { ...summary, thumbnail: summaryUrl }
+            : summary
+              ? { ...summary, thumbnail: null, originalImage: null }
+              : null;
+
           const payload = buildTourDocument(landmark, {
-            summary,
+            summary: effectiveSummary,
             countryInfo,
-            galleryUrls,
+            galleryUrls: reservedGallery,
             index,
           });
 
-          if (!payload.image) {
+          if (!payload.image || payload.gallery.length < 3) {
             skipped++;
             return;
           }

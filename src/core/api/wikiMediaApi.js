@@ -1,6 +1,7 @@
-import { fetchJson } from './httpClient';
+import { fetchJson } from './httpClient.js';
 
 const WIKI_SUMMARY_BASE = 'https://en.wikipedia.org/api/rest_v1/page/summary';
+const ENWIKI_API = 'https://en.wikipedia.org/w/api.php';
 const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
 
 // 60 globally iconic architectural & natural tourist landmarks across all 6 continents
@@ -80,19 +81,70 @@ export const WORLD_LANDMARKS = [
 
 // Strict negative search tokens for Wikimedia Commons CirrusSearch
 const COMMONS_NEGATIVE_FILTERS =
-  '-people -crowd -portrait -street -selfie -map -flag -logo -coat -diagram -chart -plan -document -text -car -traffic -collage';
+  '-people -crowd -portrait -street -selfie -map -flag -logo -coat -diagram -chart -plan -document -text -car -traffic -collage -painting -drawing -engraving -etching -lithograph -postcard -stamp -coin -model';
 
-// Reject non-photographic assets, street-crowd/people portraits, vehicles, and interior clutter
+// Reject non-photographic assets, artwork/paintings, street-crowd/people portraits, vehicles, and interior clutter
 const EXCLUDED_IMAGE_PATTERN =
-  /(^|[\s_./-])(map|maps|locator|location_map|flag|flags|logo|logos|coat|arms|diagram|diagrams|chart|charts|plan|floorplan|blueprint|seal|icon|icons|emblem|stamp|coin|blank|signature|crest|shield|svg|banner|schema|graph|sketch|drawing|engraving|postcard|document|documents|manuscript|poster|flyer|brochure|newspaper|plaque|infobox|collage|montage|montaje|people|person|crowd|crowded|crowds|portrait|portraits|selfie|headshot|pedestrian|pedestrians|protest|rally|parade|demonstration|commuter|commuters|shopper|shoppers|vendor|vendors|wedding|group_photo|street_scene|street_view|street_life|street_market|sidewalk|car|cars|traffic|parking|bus_stop|truck|scooter|motorcycle|dashboard|billboard|signage|scaffolding|clutter|office|desk|bedroom|bathroom|kitchen|classroom|meeting|conference|interview|speech|politician|mayor|president|minister|soldier|police|officer|athlete)([\s_./-]|$)/i;
+  /(^|[\s_./-])(map|maps|locator|location_map|flag|flags|logo|logos|coat|arms|diagram|diagrams|chart|charts|plan|floorplan|blueprint|seal|icon|icons|emblem|stamp|stamps|coin|coins|blank|signature|crest|shield|svg|banner|schema|graph|sketch|drawing|drawings|engraving|engravings|etching|lithograph|woodcut|painting|paintings|oil_on_canvas|watercolor|watercolour|fresco|mural|canvas|canaletto|eckersberg|postcard|postcards|document|documents|manuscript|poster|posters|flyer|brochure|newspaper|plaque|infobox|collage|montage|montaje|people|person|crowd|crowded|crowds|portrait|portraits|selfie|headshot|pedestrian|pedestrians|protest|rally|parade|demonstration|commuter|commuters|shopper|shoppers|vendor|vendors|wedding|group_photo|street_scene|street_view|street_life|street_market|sidewalk|car|cars|traffic|parking|bus_stop|truck|scooter|motorcycle|dashboard|billboard|signage|scaffolding|clutter|office|desk|bedroom|bathroom|kitchen|classroom|meeting|conference|interview|speech|politician|mayor|president|minister|soldier|police|officer|athlete|tourists|tourist_group|miniature|model|lego|souvenir|ticket|menu|stereograph|stereoview|daguerreotype|albumen|monochrome|sepia)([\s_./-]|$)/i;
+
+const EXCLUDED_CATEGORY_PATTERN =
+  /(paintings|oil on canvas|watercolors|drawings|engravings|prints|maps of|coats of arms|flags of|logos|diagrams)/i;
 
 const NON_PHOTO_EXT_PATTERN = /\.(svg|gif|tif|tiff|pdf|djvu|webm|ogv|ogg|mp3|wav)(\?|$)/i;
+const SPECIAL_FILEPATH_PATTERN = /\/Special:FilePath\//i;
 
 function stripHtml(value) {
   return String(value || '')
     .replace(/<[^>]*>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+export function isSpecialFilePathUrl(url) {
+  return typeof url === 'string' && SPECIAL_FILEPATH_PATTERN.test(url);
+}
+
+export function sanitizeDirectMediaUrl(url) {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!/^https?:\/\//i.test(trimmed) || isSpecialFilePathUrl(trimmed)) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.hostname.endsWith('wikimedia.org')) {
+      parsed.search = '';
+      parsed.hash = '';
+      return parsed.toString();
+    }
+    return trimmed;
+  } catch {
+    return '';
+  }
+}
+
+export function normalizeMediaUrlKey(url) {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const decodedPath = decodeURIComponent(parsed.pathname);
+    if (SPECIAL_FILEPATH_PATTERN.test(decodedPath)) {
+      const fname = decodedPath.split(/Special:FilePath\//i).pop() || '';
+      return `wiki:${fname.replace(/\s+/g, '_').toLowerCase()}`;
+    }
+    if (parsed.hostname.endsWith('wikimedia.org')) {
+      const parts = decodedPath.split('/').filter(Boolean);
+      const thumbIdx = parts.indexOf('thumb');
+      if (thumbIdx !== -1 && parts.length > thumbIdx + 3) {
+        return `wiki:${parts[thumbIdx + 3].replace(/\s+/g, '_').toLowerCase()}`;
+      }
+      const last = (parts[parts.length - 1] || '').replace(/^\d+px-/, '');
+      return `wiki:${last.replace(/\s+/g, '_').toLowerCase()}`;
+    }
+    return `${parsed.hostname.toLowerCase()}${decodedPath.toLowerCase()}`;
+  } catch {
+    return trimmed.toLowerCase();
+  }
 }
 
 function extractFilenameFromUrl(url) {
@@ -110,23 +162,26 @@ export function isQualityLandmarkImage({
   url,
   title = '',
   description = '',
+  categories = '',
   width = null,
   height = null,
   requireLandscape = false,
 } = {}) {
   if (!url || typeof url !== 'string' || url.length > 1000) return false;
   if (!/^https?:\/\//i.test(url)) return false;
+  if (isSpecialFilePathUrl(url)) return false;
   if (NON_PHOTO_EXT_PATTERN.test(url)) return false;
 
   const filename = extractFilenameFromUrl(url);
   if (EXCLUDED_IMAGE_PATTERN.test(filename)) return false;
   if (title && EXCLUDED_IMAGE_PATTERN.test(title)) return false;
   if (description && EXCLUDED_IMAGE_PATTERN.test(description)) return false;
+  if (categories && EXCLUDED_CATEGORY_PATTERN.test(categories)) return false;
 
   if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
     if (requireLandscape) {
       if (width < 700 || height < 450) return false;
-      if (width < height * 0.9) return false;
+      if (width < height * 0.95) return false;
     } else {
       if (width < 400 || height < 300) return false;
       const aspect = width / height;
@@ -139,7 +194,9 @@ export function isQualityLandmarkImage({
 
 function upgradeWikiThumbUrl(source, width = 960) {
   if (!source || typeof source !== 'string') return null;
-  return source.replace(/\/\d+px-/, `/${width}px-`);
+  const cleaned = sanitizeDirectMediaUrl(source);
+  if (!cleaned) return null;
+  return cleaned.replace(/\/\d+px-/, `/${width}px-`);
 }
 
 function findCuratedLandmark(placeName) {
@@ -179,7 +236,9 @@ export const wikiMediaApi = {
       });
 
       const rawThumb = data.thumbnail?.source ? upgradeWikiThumbUrl(data.thumbnail.source, 960) : null;
-      const rawOriginal = data.originalimage?.source || null;
+      const rawOriginal = data.originalimage?.source
+        ? sanitizeDirectMediaUrl(data.originalimage.source) || null
+        : null;
       const origWidth = data.originalimage?.width || data.thumbnail?.width || null;
       const origHeight = data.originalimage?.height || data.thumbnail?.height || null;
 
@@ -301,18 +360,20 @@ export const wikiMediaApi = {
       });
 
       const pages = data?.query?.pages ? Object.values(data.query.pages) : [];
-      const seenTitles = new Set();
+      const seenKeys = new Set();
 
       return pages
+        .sort((a, b) => (a.index ?? 999) - (b.index ?? 999))
         .map((page) => {
           const info = page.imageinfo?.[0];
-          const url = info?.thumburl || info?.url;
+          const rawUrl = info?.thumburl || info?.url;
+          const url = sanitizeDirectMediaUrl(rawUrl);
           const mime = info?.mime || '';
           if (!url || (mime !== 'image/jpeg' && mime !== 'image/webp')) return null;
 
           const width = Number(info?.width) || 0;
           const height = Number(info?.height) || 0;
-          if (width < 700 || height < 450 || width < height * 0.9) return null;
+          if (width < 700 || height < 450 || width < height * 0.95) return null;
 
           const cleanTitle = (page.title || '')
             .replace(/^File:/i, '')
@@ -322,12 +383,14 @@ export const wikiMediaApi = {
 
           const metaDesc = stripHtml(info?.extmetadata?.ImageDescription?.value);
           const metaObj = stripHtml(info?.extmetadata?.ObjectName?.value);
+          const metaCats = stripHtml(info?.extmetadata?.Categories?.value);
 
           if (
             !isQualityLandmarkImage({
               url,
               title: `${cleanTitle} ${metaObj}`,
               description: metaDesc,
+              categories: metaCats,
               width,
               height,
               requireLandscape: true,
@@ -336,16 +399,18 @@ export const wikiMediaApi = {
             return null;
           }
 
-          const dedupeKey = cleanTitle.toLowerCase();
-          if (seenTitles.has(dedupeKey)) return null;
-          seenTitles.add(dedupeKey);
+          const mediaKey = normalizeMediaUrlKey(url);
+          if (!mediaKey || seenKeys.has(mediaKey)) return null;
+          seenKeys.add(mediaKey);
+
+          const fullUrl = sanitizeDirectMediaUrl(info?.url);
 
           return {
             id: String(page.pageid),
             title: cleanTitle,
             location: cleanQuery,
             url,
-            fullUrl: info?.url && info.url.length <= 1000 ? info.url : url,
+            fullUrl: fullUrl && fullUrl.length <= 1000 ? fullUrl : url,
             width,
             height,
             description: metaDesc,
@@ -359,24 +424,200 @@ export const wikiMediaApi = {
     }
   },
 
-  async getLandmarkAdditionalPhotos(landmark, count = 2, excludeUrl = '') {
+  // Fetch curated landmark photos directly from a Wikipedia article's embedded images (immune to CirrusSearch rate limits)
+  async getArticlePhotos(wikiTitle, limit = 12) {
+    if (!wikiTitle || !String(wikiTitle).trim()) return [];
+    try {
+      const cleanTitle = String(wikiTitle).trim().replace(/_/g, ' ');
+      const params = new URLSearchParams({
+        action: 'query',
+        titles: cleanTitle,
+        generator: 'images',
+        gimlimit: String(Math.min(Math.max(limit * 3, 24), 50)),
+        prop: 'imageinfo',
+        iiprop: 'url|extmetadata|dimensions|mime',
+        iiurlwidth: '960',
+        format: 'json',
+        origin: '*',
+      });
+
+      const data = await fetchJson(`${ENWIKI_API}?${params.toString()}`, {
+        ttlMs: 30 * 60 * 1000,
+      });
+
+      const pages = data?.query?.pages ? Object.values(data.query.pages) : [];
+      const seenKeys = new Set();
+
+      return pages
+        .map((page) => {
+          const info = page.imageinfo?.[0];
+          const rawUrl = info?.thumburl || info?.url;
+          const url = sanitizeDirectMediaUrl(rawUrl);
+          const mime = info?.mime || '';
+          if (!url || !url.includes('/thumb/') || (mime !== 'image/jpeg' && mime !== 'image/webp')) {
+            return null;
+          }
+
+          const width = Number(info?.width) || 0;
+          const height = Number(info?.height) || 0;
+          if (width < 700 || height < 450 || width < height * 0.95) return null;
+
+          const fileTitle = (page.title || '')
+            .replace(/^File:/i, '')
+            .replace(/\.[^.]+$/, '')
+            .replace(/[_-]+/g, ' ')
+            .trim();
+
+          const metaDesc = stripHtml(info?.extmetadata?.ImageDescription?.value);
+          const metaObj = stripHtml(info?.extmetadata?.ObjectName?.value);
+          const metaCats = stripHtml(info?.extmetadata?.Categories?.value);
+
+          if (
+            !isQualityLandmarkImage({
+              url,
+              title: `${fileTitle} ${metaObj}`,
+              description: metaDesc,
+              categories: metaCats,
+              width,
+              height,
+              requireLandscape: true,
+            })
+          ) {
+            return null;
+          }
+
+          const mediaKey = normalizeMediaUrlKey(url);
+          if (!mediaKey || seenKeys.has(mediaKey)) return null;
+          seenKeys.add(mediaKey);
+
+          const fullUrl = sanitizeDirectMediaUrl(info?.url);
+
+          return {
+            id: String(page.pageid),
+            title: fileTitle,
+            location: cleanTitle,
+            url,
+            fullUrl: fullUrl && fullUrl.length <= 1000 ? fullUrl : url,
+            width,
+            height,
+            description: metaDesc,
+            credit: stripHtml(info?.extmetadata?.Artist?.value) || 'Wikimedia Commons',
+          };
+        })
+        .filter(Boolean)
+        .slice(0, limit);
+    } catch {
+      return [];
+    }
+  },
+
+  async getLandmarkAdditionalPhotos(landmark, count = 3, excludeUrls = '') {
     if (!landmark?.name) return [];
-    const photos = await this.searchTravelPhotos(
-      `${landmark.name} ${landmark.city || landmark.country || ''} architecture landscape`,
-      count + 3
-    );
+
+    const seenKeys = new Set();
+    const excludeList = Array.isArray(excludeUrls)
+      ? excludeUrls
+      : excludeUrls instanceof Set
+        ? Array.from(excludeUrls)
+        : excludeUrls
+          ? [excludeUrls]
+          : [];
+
+    for (const item of excludeList) {
+      if (!item || typeof item !== 'string') continue;
+      // Accept either raw URLs or pre-normalized media keys
+      const key = /^https?:\/\//i.test(item) ? normalizeMediaUrlKey(item) : item.toLowerCase();
+      if (key) seenKeys.add(key);
+    }
 
     const unique = [];
-    const seen = new Set(excludeUrl ? [excludeUrl] : []);
+    const appendPhotos = (photos) => {
+      for (const photo of photos) {
+        const cleanUrl = sanitizeDirectMediaUrl(photo?.url);
+        if (!cleanUrl || cleanUrl.length > 1000) continue;
+        const key = normalizeMediaUrlKey(cleanUrl);
+        if (!key || seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        unique.push(cleanUrl);
+        if (unique.length >= count) return true;
+      }
+      return false;
+    };
 
-    for (const photo of photos) {
-      if (!photo?.url || photo.url.length > 1000 || seen.has(photo.url)) continue;
-      seen.add(photo.url);
-      unique.push(photo.url);
+    // 1. Wikipedia article embedded landmark photos (direct DB query — never hits CirrusSearch busy errors)
+    if (landmark.wiki) {
+      const articlePhotos = await this.getArticlePhotos(landmark.wiki, Math.max(count + 6, 12));
+      if (appendPhotos(articlePhotos)) return unique;
+    }
+
+    // 2. Wikimedia Commons CirrusSearch fallback for additional angles
+    const queries = [
+      `${landmark.name} ${landmark.city || landmark.country || ''} architecture landscape`,
+      `${landmark.name} ${landmark.country || ''} panorama`,
+      `${landmark.name} landmark`,
+    ];
+
+    for (const query of queries) {
       if (unique.length >= count) break;
+      const photos = await this.searchTravelPhotos(query.trim(), Math.max(count + 6, 12));
+      if (appendPhotos(photos)) break;
     }
 
     return unique;
+  },
+
+  async getLandmarkPhotoSet(landmark, { minCount = 3, targetCount = 4, globalUsedKeys = null } = {}) {
+    const desired = Math.max(minCount, targetCount);
+    const excludeList = globalUsedKeys ? Array.from(globalUsedKeys) : [];
+    const selected = [];
+    const localKeys = new Set(excludeList);
+
+    const summary = landmark?.wiki ? await this.getPlaceSummary(landmark.wiki) : null;
+    const summaryUrl = sanitizeDirectMediaUrl(summary?.thumbnail || '');
+    if (
+      summaryUrl &&
+      isQualityLandmarkImage({
+        url: summaryUrl,
+        title: landmark?.name || summary?.title || '',
+        width: summary?.width,
+        height: summary?.height,
+        requireLandscape: false,
+      })
+    ) {
+      const key = normalizeMediaUrlKey(summaryUrl);
+      if (key && !localKeys.has(key)) {
+        localKeys.add(key);
+        selected.push(summaryUrl);
+      }
+    }
+
+    if (selected.length < desired) {
+      const extras = await this.getLandmarkAdditionalPhotos(
+        landmark,
+        desired - selected.length,
+        Array.from(localKeys)
+      );
+      for (const url of extras) {
+        const key = normalizeMediaUrlKey(url);
+        if (!key || localKeys.has(key)) continue;
+        localKeys.add(key);
+        selected.push(url);
+        if (selected.length >= desired) break;
+      }
+    }
+
+    if (globalUsedKeys instanceof Set) {
+      for (const url of selected) {
+        const key = normalizeMediaUrlKey(url);
+        if (key) globalUsedKeys.add(key);
+      }
+    }
+
+    return {
+      summary,
+      image: selected[0] || '',
+      gallery: selected,
+    };
   },
 
   async getDestinationPhoto(placeName) {

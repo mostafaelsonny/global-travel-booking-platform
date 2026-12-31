@@ -14,6 +14,7 @@ export const translations = {
       wishlist: 'Wishlist',
       admin: 'Admin Dashboard',
       signOut: 'Sign Out',
+      currency: 'Currency',
     },
     hero: {
       badge: 'Live Global Travel Experiences',
@@ -234,6 +235,8 @@ export const translations = {
       loading: 'Loading live photography...',
       empty: 'No photos found for this destination.',
       keyboardHint: 'Use ← → arrows to navigate, Esc to close',
+      resultsFor: '{count} iconic landmarks for "{query}"',
+      curatedCount: '{count} curated iconic landmarks · {continent}',
     },
     about: {
       badge: 'Our Story',
@@ -373,6 +376,7 @@ export const translations = {
       save: 'Save',
       delete: 'Delete',
       edit: 'Edit',
+      traveler: 'Traveler',
     },
     crs: {
       viewGrid: 'Grid View',
@@ -463,6 +467,7 @@ export const translations = {
       wishlist: 'المفضلة',
       admin: 'لوحة التحكم',
       signOut: 'تسجيل الخروج',
+      currency: 'العملة',
     },
     hero: {
       badge: 'تجارب سفر عالمية ببيانات حية',
@@ -683,6 +688,8 @@ export const translations = {
       loading: 'جاري تحميل الصور الحية...',
       empty: 'لا توجد صور متاحة لهذه الوجهة.',
       keyboardHint: 'استخدم الأسهم ← → للتنقل، و Esc للإغلاق',
+      resultsFor: '{count} معلم شهير للبحث "{query}"',
+      curatedCount: '{count} معلم عالمي مختار · {continent}',
     },
     about: {
       badge: 'قصتنا',
@@ -822,6 +829,7 @@ export const translations = {
       save: 'حفظ',
       delete: 'حذف',
       edit: 'تعديل',
+      traveler: 'مسافر',
     },
     crs: {
       viewGrid: 'عرض شبكي',

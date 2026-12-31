@@ -67,13 +67,14 @@ const TourCard = memo(function TourCard({
   const soldOut = Number(tour.seatsLeft) <= 0;
   const policyId = getTourPolicyId(tour);
   const isFlexiblePolicy = policyId === 'flexible';
+  const isAboveFold = index < 3;
 
   return (
     <motion.div
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.22, delay: Math.min(index * 0.025, 0.2) }}
-      className="content-auto"
+      className="perf-card-item"
     >
       <TiltCard intensity={5} glare={false}>
         <Link
@@ -86,6 +87,8 @@ const TourCard = memo(function TourCard({
               alt={tour.title}
               fallbackQuery={tour.city || tour.country || tour.title}
               size="card"
+              loading={isAboveFold ? 'eager' : 'lazy'}
+              fetchPriority={isAboveFold ? 'high' : undefined}
               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-[#141210]/70 via-transparent to-transparent" />

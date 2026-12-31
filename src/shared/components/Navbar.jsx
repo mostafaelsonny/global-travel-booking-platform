@@ -207,7 +207,7 @@ export default function Navbar() {
                     >
                       <div className="p-4 border-b border-line">
                         <p className="text-sm font-semibold text-ink truncate">
-                          {userProfile?.name || user.displayName || 'Traveler'}
+                          {userProfile?.name || user.displayName || t('common.traveler')}
                         </p>
                         <p className="text-xs text-ink-muted truncate">{user.email}</p>
                       </div>
@@ -304,7 +304,7 @@ export default function Navbar() {
           >
             <div className="px-4 py-5 space-y-1">
               <div className="pb-3 mb-2 border-b border-line flex items-center justify-between">
-                <span className="text-xs font-medium text-ink-muted">Currency</span>
+                <span className="text-xs font-medium text-ink-muted">{t('nav.currency')}</span>
                 <select
                   aria-label="Mobile currency"
                   value={currency}

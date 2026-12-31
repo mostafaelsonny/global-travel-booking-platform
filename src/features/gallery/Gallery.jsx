@@ -1,10 +1,24 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { FiX, FiChevronLeft, FiChevronRight, FiSearch, FiExternalLink, FiMapPin } from 'react-icons/fi';
+import {
+  FiX,
+  FiChevronLeft,
+  FiChevronRight,
+  FiSearch,
+  FiExternalLink,
+  FiMapPin,
+  FiArrowRight,
+} from 'react-icons/fi';
 import AnimatedSection from '@shared/components/AnimatedSection';
+import SmartImage from '@shared/components/SmartImage';
 import { LoadingSpinner } from '@shared/components/Loading';
 import { wikiMediaApi } from '@core/api/wikiMediaApi';
 import { useI18nStore } from '@core/i18n/useI18nStore';
+import { useDestinationStore } from '@core/stores/destinationStore';
+import { preloadImageUrl } from '@core/utils/imageOptimizer';
+
+const GALLERY_BATCH_SIZE = 16;
 
 const CONTINENT_TABS = [
   'All',
@@ -32,21 +46,136 @@ const QUICK_SEARCH_LANDMARKS = [
   'Venice',
 ];
 
+function normalizeText(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function findMatchingTourForPhoto(photo, tours) {
+  if (!photo || !Array.isArray(tours) || tours.length === 0) return null;
+
+  const photoTitle = normalizeText(photo.title);
+  const photoCity = normalizeText(
+    photo.city || (photo.location ? String(photo.location).split(',')[0] : '')
+  );
+  const photoCountry = normalizeText(
+    photo.country ||
+      (photo.location && String(photo.location).includes(',')
+        ? String(photo.location).split(',').slice(-1)[0]
+        : '')
+  );
+  const photoLocation = normalizeText(photo.location);
+
+  let bestTour = null;
+  let bestScore = 0;
+
+  for (const tour of tours) {
+    if (!tour?.id) continue;
+    const tourTitle = normalizeText(tour.title);
+    const tourCity = normalizeText(tour.city);
+    const tourCountry = normalizeText(tour.country);
+    const tourLocation = normalizeText(tour.location);
+
+    let score = 0;
+
+    if (photoTitle && tourTitle) {
+      if (tourTitle === photoTitle) {
+        score += 100;
+      } else if (photoTitle.length >= 4 && tourTitle.includes(photoTitle)) {
+        score += 80;
+      } else if (tourTitle.length >= 4 && photoTitle.includes(tourTitle)) {
+        score += 70;
+      }
+    }
+
+    if (photoCity && tourCity) {
+      if (tourCity === photoCity) {
+        score += 65;
+      } else if (photoCity.length >= 3 && (tourCity.includes(photoCity) || photoCity.includes(tourCity))) {
+        score += 45;
+      }
+    }
+
+    if (photoCity && photoCity.length >= 3 && tourLocation.includes(photoCity)) {
+      score += 35;
+    }
+
+    if (photoTitle && photoTitle.length >= 4 && tourLocation.includes(photoTitle)) {
+      score += 30;
+    }
+
+    if (photoLocation && tourCity && tourCity.length >= 3 && photoLocation.includes(tourCity)) {
+      score += 30;
+    }
+
+    if (photoCountry && tourCountry && tourCountry === photoCountry) {
+      score += 20;
+    } else if (photoCountry && photoCountry.length >= 3 && tourLocation.includes(photoCountry)) {
+      score += 15;
+    }
+
+    if (score > 0) {
+      // Slight tie-breaker favoring featured or higher-rated tours
+      if (tour.featured) score += 2;
+      score += (Number(tour.rating) || 0) * 0.1;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestTour = tour;
+      }
+    }
+  }
+
+  return bestTour;
+}
+
 export default function Gallery() {
-  const { lang, t } = useI18nStore();
+  const lang = useI18nStore((s) => s.lang);
+  const t = useI18nStore((s) => s.t);
+  const isAr = lang === 'ar';
+  const tours = useDestinationStore((s) => s.tours);
+
   const [mode, setMode] = useState({ type: 'continent', value: 'All' });
   const [inputValue, setInputValue] = useState('');
   const [galleryState, setGalleryState] = useState({ key: '', photos: [] });
+  const [batchState, setBatchState] = useState({ key: '', count: GALLERY_BATCH_SIZE });
   const [brokenIds, setBrokenIds] = useState(() => new Set());
   const [selected, setSelected] = useState(null);
+  const loadMoreRef = useRef(null);
 
   const activeKey = `${mode.type}:${mode.value}`;
   const loading = galleryState.key !== activeKey;
+  const visibleCount = batchState.key === activeKey ? batchState.count : GALLERY_BATCH_SIZE;
 
   const photos = useMemo(
     () => galleryState.photos.filter((p) => !brokenIds.has(p.id)),
     [galleryState.photos, brokenIds]
   );
+
+  const visiblePhotos = useMemo(
+    () => photos.slice(0, visibleCount),
+    [photos, visibleCount]
+  );
+
+  const hasMore = visiblePhotos.length < photos.length;
+  const remainingCount = Math.max(0, photos.length - visiblePhotos.length);
+
+  const matchedTour = useMemo(
+    () => findMatchingTourForPhoto(selected, tours),
+    [selected, tours]
+  );
+
+  const handleLoadMore = useCallback(() => {
+    setBatchState((prev) => ({
+      key: activeKey,
+      count: (prev.key === activeKey ? prev.count : GALLERY_BATCH_SIZE) + GALLERY_BATCH_SIZE,
+    }));
+  }, [activeKey]);
 
   useEffect(() => {
     let active = true;
@@ -70,6 +199,25 @@ export default function Gallery() {
     };
   }, [mode.type, mode.value, activeKey]);
 
+  // Progressive infinite batching: reveal +16 cards as the user scrolls near the bottom
+  useEffect(() => {
+    if (loading || !hasMore) return;
+    const node = loadMoreRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          handleLoadMore();
+        }
+      },
+      { rootMargin: '320px' }
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [loading, hasMore, handleLoadMore]);
+
   const navigateLightbox = useCallback(
     (dir) => {
       if (!selected || photos.length === 0) return;
@@ -81,6 +229,17 @@ export default function Gallery() {
     },
     [selected, photos]
   );
+
+  // Preload only the single next Lightbox hero image for instant stepping
+  useEffect(() => {
+    if (!selected || photos.length <= 1) return;
+    const idx = photos.findIndex((p) => p.id === selected.id);
+    if (idx === -1) return;
+    const nextPhoto = photos[(idx + 1) % photos.length];
+    if (nextPhoto?.url) {
+      preloadImageUrl(nextPhoto.url, 'hero');
+    }
+  }, [selected, photos]);
 
   useEffect(() => {
     if (!selected) return;
@@ -193,8 +352,12 @@ export default function Gallery() {
           <div className="flex items-center justify-between text-xs text-ink-muted mb-5 px-1">
             <span>
               {mode.type === 'search'
-                ? `${photos.length} iconic landmarks for "${mode.value}"`
-                : `${photos.length} curated iconic landmarks · ${getContinentLabel(mode.value)}`}
+                ? isAr
+                  ? `عرض ${visiblePhotos.length} من ${photos.length} معلم بارز لـ "${mode.value}"`
+                  : `Showing ${visiblePhotos.length} of ${photos.length} iconic landmarks for "${mode.value}"`
+                : isAr
+                ? `عرض ${visiblePhotos.length} من ${photos.length} معلم عالمي مختار · ${getContinentLabel(mode.value)}`
+                : `Showing ${visiblePhotos.length} of ${photos.length} curated iconic landmarks · ${getContinentLabel(mode.value)}`}
             </span>
           </div>
         )}
@@ -209,19 +372,21 @@ export default function Gallery() {
             {t('gallery.empty')}
           </div>
         ) : (
-          <div className="columns-2 md:columns-3 lg:columns-4 gap-4 space-y-4">
-            {photos.map((photo, i) => (
-              <AnimatedSection key={photo.id} delay={Math.min(i * 0.025, 0.25)}>
-                <motion.div
-                  whileHover={{ scale: 1.015 }}
+          <>
+            <div className="columns-2 md:columns-3 lg:columns-4 gap-4 space-y-4">
+              {visiblePhotos.map((photo, i) => (
+                <div
+                  key={photo.id}
                   onClick={() => setSelected(photo)}
-                  className="relative rounded-2xl overflow-hidden cursor-pointer group break-inside-avoid bg-surface-subtle border border-line"
+                  className="perf-gallery-item relative rounded-2xl overflow-hidden cursor-pointer group break-inside-avoid bg-surface-subtle border border-line transition-transform duration-300 hover:scale-[1.015]"
                 >
-                  <img
+                  <SmartImage
                     src={photo.url}
                     alt={photo.title}
-                    loading="lazy"
-                    decoding="async"
+                    fallbackQuery={photo.title || photo.location}
+                    size="card"
+                    loading={i < 4 ? 'eager' : 'lazy'}
+                    fetchPriority={i < 4 ? 'high' : undefined}
                     onError={() => handleImageError(photo.id)}
                     className="w-full object-cover group-hover:scale-105 transition-transform duration-700"
                     style={{ height: `${210 + (i % 3) * 65}px` }}
@@ -231,7 +396,7 @@ export default function Gallery() {
                       {getContinentLabel(photo.continent)}
                     </span>
                   )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#141210]/85 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#141210]/85 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none" />
                   <div className="absolute bottom-0 start-0 end-0 p-4 translate-y-full group-hover:translate-y-0 transition-transform duration-300">
                     <h3 className="text-[#FBF9F4] text-sm font-display font-bold line-clamp-1">
                       {photo.title}
@@ -241,10 +406,24 @@ export default function Gallery() {
                       {photo.location || photo.credit}
                     </p>
                   </div>
-                </motion.div>
-              </AnimatedSection>
-            ))}
-          </div>
+                </div>
+              ))}
+            </div>
+
+            {hasMore && (
+              <div ref={loadMoreRef} className="mt-10 flex flex-col items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleLoadMore}
+                  className="btn-premium px-7 py-3 rounded-full text-sm font-semibold cursor-pointer"
+                >
+                  {isAr
+                    ? `عرض المزيد (${remainingCount} متبقي)`
+                    : `Load More (${remainingCount} remaining)`}
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
 
@@ -273,7 +452,7 @@ export default function Gallery() {
                 e.stopPropagation();
                 navigateLightbox('prev');
               }}
-              className="absolute start-4 w-10 h-10 rounded-full photo-glass flex items-center justify-center hover:bg-white/20 cursor-pointer"
+              className="absolute start-4 w-10 h-10 rounded-full photo-glass flex items-center justify-center hover:bg-white/20 z-10 cursor-pointer"
             >
               <FiChevronLeft />
             </button>
@@ -284,7 +463,7 @@ export default function Gallery() {
                 e.stopPropagation();
                 navigateLightbox('next');
               }}
-              className="absolute end-4 w-10 h-10 rounded-full photo-glass flex items-center justify-center hover:bg-white/20 cursor-pointer"
+              className="absolute end-4 w-10 h-10 rounded-full photo-glass flex items-center justify-center hover:bg-white/20 z-10 cursor-pointer"
             >
               <FiChevronRight />
             </button>
@@ -293,12 +472,16 @@ export default function Gallery() {
               animate={{ scale: 1 }}
               exit={{ scale: 0.94 }}
               onClick={(e) => e.stopPropagation()}
-              className="max-w-4xl max-h-[88vh] text-center"
+              className="max-w-4xl max-h-[90vh] text-center"
             >
-              <img
+              <SmartImage
                 src={selected.url}
                 alt={selected.title}
-                className="max-w-full max-h-[65vh] object-contain rounded-2xl mx-auto"
+                fallbackQuery={selected.title || selected.location}
+                size="hero"
+                loading="eager"
+                fetchPriority="high"
+                className="w-[min(88vw,860px)] h-[46vh] sm:h-[54vh] md:h-[60vh] object-contain rounded-2xl mx-auto bg-transparent"
               />
               <div className="mt-4 max-w-2xl mx-auto">
                 <h3 className="text-lg font-display font-bold text-[#FBF9F4]">{selected.title}</h3>
@@ -311,17 +494,34 @@ export default function Gallery() {
                 {selected.description && (
                   <p className="text-xs text-[#C7BEB2] mt-2 line-clamp-3">{selected.description}</p>
                 )}
-                {selected.pageUrl && (
-                  <a
-                    href={selected.pageUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-xs text-[#F0CF97] hover:underline mt-2"
-                  >
-                    Wikipedia <FiExternalLink className="w-3 h-3" />
-                  </a>
-                )}
-                <p className="text-[11px] text-[#8E8579] mt-2">{t('gallery.keyboardHint')}</p>
+
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+                  {matchedTour && (
+                    <Link
+                      to={`/tours/${matchedTour.id}`}
+                      onClick={() => setSelected(null)}
+                      className="btn-premium inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs sm:text-sm font-semibold"
+                    >
+                      <span>
+                        {isAr ? 'استكشف واحجز هذه الرحلة' : 'Explore & Book This Journey'}
+                      </span>
+                      <FiArrowRight className="w-4 h-4" />
+                    </Link>
+                  )}
+
+                  {selected.pageUrl && (
+                    <a
+                      href={selected.pageUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full photo-glass text-xs text-[#F0CF97] hover:bg-white/15 transition-colors"
+                    >
+                      {isAr ? 'ويكيبيديا' : 'Wikipedia'} <FiExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+
+                <p className="text-[11px] text-[#8E8579] mt-3">{t('gallery.keyboardHint')}</p>
               </div>
             </motion.div>
           </motion.div>

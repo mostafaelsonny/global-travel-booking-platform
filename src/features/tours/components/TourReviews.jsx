@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { FiStar, FiSend, FiCheckCircle, FiShield } from 'react-icons/fi';
 import toast from 'react-hot-toast';
@@ -27,15 +27,7 @@ function clampRating(val) {
 export default function TourReviews({ tour }) {
   const { user, userProfile } = useAuthStore();
   const reviews = useDestinationStore((s) => s.reviews);
-  const lang = useI18nStore((s) => s.lang);
-  const rawT = useI18nStore((s) => s.t);
-  const t = useCallback(
-    (path, params) => {
-      void lang;
-      return rawT(path, params);
-    },
-    [lang, rawT]
-  );
+  const t = useI18nStore((s) => s.t);
 
   const [rating, setRating] = useState(5);
   const [subRatings, setSubRatings] = useState(DEFAULT_SUB_RATINGS);

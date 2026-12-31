@@ -16,10 +16,10 @@ export default function StatsSection() {
         : tours.reduce((sum, item) => sum + (Number(item.reviews) || 0), 0);
 
     return [
-      { label: t('home.stats.countries'), value: countries.length || '—', icon: FiGlobe },
-      { label: t('home.stats.tours'), value: tours.length, icon: FiMap },
-      { label: t('home.stats.seats'), value: totalSeats.toLocaleString(), icon: FiUsers },
-      { label: t('home.stats.reviews'), value: totalReviews.toLocaleString(), icon: FiStar },
+      { id: 'countries', label: t('home.stats.countries'), value: countries.length || '—', icon: FiGlobe },
+      { id: 'tours', label: t('home.stats.tours'), value: tours.length, icon: FiMap },
+      { id: 'seats', label: t('home.stats.seats'), value: totalSeats.toLocaleString(), icon: FiUsers },
+      { id: 'reviews', label: t('home.stats.reviews'), value: totalReviews.toLocaleString(), icon: FiStar },
     ];
   }, [countries.length, tours, reviews.length, t]);
 
@@ -29,7 +29,7 @@ export default function StatsSection() {
         {stats.map((stat, i) => {
           const Icon = stat.icon;
           return (
-            <AnimatedSection key={stat.label} delay={i * 0.06} variant="scale">
+            <AnimatedSection key={stat.id} delay={i * 0.06} variant="scale">
               <div className="editorial-card rounded-2xl p-6 text-center">
                 <div className="w-12 h-12 mx-auto mb-3 rounded-xl bg-brand-soft flex items-center justify-center">
                   <Icon className="w-5 h-5 text-brand" />

@@ -334,13 +334,23 @@ html {
 
 /* Performance Rendering Utilities */
 @layer utilities {
+  .perf-card-item {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 420px;
+  }
+
+  .perf-gallery-item {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 280px;
+  }
+
   .content-auto {
     content-visibility: auto;
-    contain-intrinsic-size: 420px;
+    contain-intrinsic-size: auto 420px;
   }
 
   .content-auto-card {
     content-visibility: auto;
-    contain-intrinsic-size: 280px;
+    contain-intrinsic-size: auto 280px;
   }
 }
