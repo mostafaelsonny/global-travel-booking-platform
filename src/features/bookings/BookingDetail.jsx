@@ -24,6 +24,7 @@ import {
   FiAlertCircle,
   FiAward,
   FiTag,
+  FiStar,
 } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import AnimatedSection from '@shared/components/AnimatedSection';
@@ -47,6 +48,7 @@ import {
 } from '@core/utils/pdfTicket';
 import RescheduleModal from './components/RescheduleModal';
 import CancelPolicyModal from './components/CancelPolicyModal';
+import CompletedJourneyReviewCard from './components/CompletedJourneyReviewCard';
 
 function parseDateValue(input) {
   if (!input) return null;
@@ -299,6 +301,7 @@ export default function BookingDetail() {
 
   const status = booking?.status || 'confirmed';
   const isConfirmed = status === 'confirmed';
+  const isCompleted = status === 'completed';
   const isCancelled = status === 'cancelled';
   const isNoShow = status === 'no_show';
   const canOwnerEdit = isConfirmed && booking?.userId === user?.uid;
@@ -719,6 +722,15 @@ export default function BookingDetail() {
                       {isAr ? 'عرض تفاصيل الجولة' : 'View Tour Page'}
                     </Link>
                   )}
+                  {isCompleted && (
+                    <a
+                      href="#review"
+                      className="btn-premium px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <FiStar className="w-3.5 h-3.5" />
+                      {isAr ? 'قيّم رحلتك' : 'Rate & Review Journey'}
+                    </a>
+                  )}
                   {canOwnerEdit && (
                     <button
                       type="button"
@@ -865,8 +877,19 @@ export default function BookingDetail() {
 
         {/* Main Two-Column Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-          {/* Left 2 Columns: Passenger Manifest + Price Ledger + Policy */}
+          {/* Left 2 Columns: Completed Journey Review + Passenger Manifest + Price Ledger + Policy */}
           <div className="lg:col-span-2 space-y-6">
+            {/* Post-Journey Verified Review & Feedback Card (shown when Admin marks Completed) */}
+            {isCompleted && (
+              <AnimatedSection delay={0.1}>
+                <CompletedJourneyReviewCard
+                  booking={booking}
+                  user={user}
+                  userProfile={userProfile}
+                />
+              </AnimatedSection>
+            )}
+
             {/* Self-Service Passenger Manifest & Pickup Editor */}
             <AnimatedSection delay={0.12}>
               <div className="editorial-card rounded-3xl p-5 sm:p-6 space-y-5">
@@ -1314,84 +1337,86 @@ export default function BookingDetail() {
               </div>
             </AnimatedSection>
 
-            {/* Transparent Cancellation Policy Panel */}
-            <AnimatedSection delay={0.2}>
-              <div className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex items-start gap-3">
-                    <div className="w-10 h-10 rounded-2xl bg-brand-soft text-brand flex items-center justify-center shrink-0">
-                      <FiShield className="w-5 h-5" />
+            {/* Transparent Cancellation Policy Panel (hidden once journey is completed) */}
+            {!isCompleted && (
+              <AnimatedSection delay={0.2}>
+                <div className="editorial-card rounded-3xl p-5 sm:p-6 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                      <div className="w-10 h-10 rounded-2xl bg-brand-soft text-brand flex items-center justify-center shrink-0">
+                        <FiShield className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h2 className="text-xl font-display font-bold text-ink">
+                          {isAr ? 'سياسة الإلغاء والاسترداد الشفافة' : 'Cancellation Policy & Refund Estimate'}
+                        </h2>
+                        <p className="text-xs text-ink-muted mt-0.5">
+                          {booking.cancellationPolicySnapshot?.shortDescription ||
+                            policySpec.shortDescription}
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <h2 className="text-xl font-display font-bold text-ink">
-                        {isAr ? 'سياسة الإلغاء والاسترداد الشفافة' : 'Cancellation Policy & Refund Estimate'}
-                      </h2>
-                      <p className="text-xs text-ink-muted mt-0.5">
-                        {booking.cancellationPolicySnapshot?.shortDescription ||
-                          policySpec.shortDescription}
-                      </p>
-                    </div>
+                    <span className="px-3 py-1 rounded-full text-xs font-bold bg-surface-subtle text-ink border border-line">
+                      {policySpec.label}
+                    </span>
                   </div>
-                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-surface-subtle text-ink border border-line">
-                    {policySpec.label}
-                  </span>
+
+                  {liveRefundPreview && !isCancelled && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="rounded-2xl bg-surface-subtle border border-line p-3.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                          {isAr ? 'آخر موعد للإلغاء المجاني' : 'Free-Cancel Deadline'}
+                        </p>
+                        <p className="text-sm font-bold text-ink mt-1">
+                          {liveRefundPreview.freeCancelDeadlineIso
+                            ? formatReadableDate(liveRefundPreview.freeCancelDeadlineIso, lang, true)
+                            : isAr
+                            ? 'غير متاح (سياسة صارمة)'
+                            : 'N/A (Strict Tier)'}
+                        </p>
+                      </div>
+
+                      <div className="rounded-2xl bg-surface-subtle border border-line p-3.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                          {isAr ? 'نسبة الاسترداد الآن' : 'Current Refund Eligibility'}
+                        </p>
+                        <p className="text-sm font-bold text-secondary mt-1">
+                          {liveRefundPreview.refundPercent}% (
+                          {formatPrice(liveRefundPreview.refundAmount, { decimals: 2 })})
+                        </p>
+                      </div>
+
+                      <div className="rounded-2xl bg-surface-subtle border border-line p-3.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                          {isAr ? 'رسوم الإلغاء الحالية' : 'Current Penalty'}
+                        </p>
+                        <p className="text-sm font-bold text-ink mt-1">
+                          {formatPrice(liveRefundPreview.penaltyAmount, { decimals: 2 })}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {canOwnerEdit && (
+                    <div className="pt-2 border-t border-line flex flex-wrap items-center justify-between gap-3">
+                      <p className="text-xs text-ink-muted">
+                        {isAr
+                          ? 'تغيّرت خططك؟ يمكنك تغيير الموعد مجاناً أو مراجعة تفاصيل الاسترداد قبل الإلغاء.'
+                          : 'Plans changed? Reschedule to another open date or review exact refund terms before cancelling.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setCancelOpen(true)}
+                        className="px-4 py-2 rounded-full bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <FiXCircle className="w-4 h-4" />
+                        {isAr ? 'إلغاء الحجز' : 'Cancel Reservation'}
+                      </button>
+                    </div>
+                  )}
                 </div>
-
-                {liveRefundPreview && !isCancelled && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="rounded-2xl bg-surface-subtle border border-line p-3.5">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
-                        {isAr ? 'آخر موعد للإلغاء المجاني' : 'Free-Cancel Deadline'}
-                      </p>
-                      <p className="text-sm font-bold text-ink mt-1">
-                        {liveRefundPreview.freeCancelDeadlineIso
-                          ? formatReadableDate(liveRefundPreview.freeCancelDeadlineIso, lang, true)
-                          : isAr
-                          ? 'غير متاح (سياسة صارمة)'
-                          : 'N/A (Strict Tier)'}
-                      </p>
-                    </div>
-
-                    <div className="rounded-2xl bg-surface-subtle border border-line p-3.5">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
-                        {isAr ? 'نسبة الاسترداد الآن' : 'Current Refund Eligibility'}
-                      </p>
-                      <p className="text-sm font-bold text-secondary mt-1">
-                        {liveRefundPreview.refundPercent}% (
-                        {formatPrice(liveRefundPreview.refundAmount, { decimals: 2 })})
-                      </p>
-                    </div>
-
-                    <div className="rounded-2xl bg-surface-subtle border border-line p-3.5">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
-                        {isAr ? 'رسوم الإلغاء الحالية' : 'Current Penalty'}
-                      </p>
-                      <p className="text-sm font-bold text-ink mt-1">
-                        {formatPrice(liveRefundPreview.penaltyAmount, { decimals: 2 })}
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {canOwnerEdit && (
-                  <div className="pt-2 border-t border-line flex flex-wrap items-center justify-between gap-3">
-                    <p className="text-xs text-ink-muted">
-                      {isAr
-                        ? 'تغيّرت خططك؟ يمكنك تغيير الموعد مجاناً أو مراجعة تفاصيل الاسترداد قبل الإلغاء.'
-                        : 'Plans changed? Reschedule to another open date or review exact refund terms before cancelling.'}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setCancelOpen(true)}
-                      className="px-4 py-2 rounded-full bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <FiXCircle className="w-4 h-4" />
-                      {isAr ? 'إلغاء الحجز' : 'Cancel Reservation'}
-                    </button>
-                  </div>
-                )}
-              </div>
-            </AnimatedSection>
+              </AnimatedSection>
+            )}
           </div>
 
           {/* Right Column: Live Scannable Digital Boarding Pass Card */}
@@ -1452,6 +1477,10 @@ export default function BookingDetail() {
                       ? isAr
                         ? 'هذه البطاقة غير صالحة للاستخدام.'
                         : 'This boarding pass is void and cannot be scanned.'
+                      : isCompleted
+                      ? isAr
+                        ? 'اكتملت الرحلة بنجاح — محفوظة كتذكار رقمي وإثبات رسمي.'
+                        : 'Journey completed — preserved as your verified travel keepsake.'
                       : isAr
                       ? 'اعرض هذا الرمز لمشرف الاستقبال قبل 20 دقيقة من المغادرة.'
                       : 'Present this QR code with photo ID 20 minutes before departure.'}
@@ -1559,7 +1588,7 @@ export default function BookingDetail() {
                     </div>
                   )}
 
-                  {!isCancelled && booking.checkIn && (
+                  {!isCancelled && !isCompleted && booking.checkIn && (
                     <button
                       type="button"
                       onClick={handleDownloadIcs}

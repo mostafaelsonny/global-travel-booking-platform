@@ -12,12 +12,14 @@ import {
   FiCheckCircle,
   FiArrowRight,
   FiAward,
+  FiStar,
 } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import AnimatedSection from '@shared/components/AnimatedSection';
 import SmartImage from '@shared/components/SmartImage';
 import { useAuthStore } from '@core/stores/authStore';
 import { useBookingStore } from '@core/stores/bookingStore';
+import { useDestinationStore } from '@core/stores/destinationStore';
 import { useCurrencyStore } from '@core/stores/currencyStore';
 import { useI18nStore } from '@core/i18n/useI18nStore';
 import { PACKAGE_TIERS } from '@core/utils/pricing';
@@ -167,6 +169,7 @@ function formatPassengerSummary(booking, isAr) {
 export default function MyBookings() {
   const { user } = useAuthStore();
   const { bookings, fetchUserBookings, loading } = useBookingStore();
+  const reviews = useDestinationStore((s) => s.reviews);
   const formatPrice = useCurrencyStore((s) => s.formatPrice);
   const t = useI18nStore((s) => s.t);
   const lang = useI18nStore((s) => s.lang);
@@ -367,6 +370,11 @@ export default function MyBookings() {
                 ? getCountdownBadge(booking.checkIn, nowMs, isAr)
                 : null;
               const travelDate = formatDateLabel(booking.checkIn || booking.createdAt, lang);
+              const hasReviewedTour = Boolean(
+                status === 'completed' &&
+                  user?.uid &&
+                  reviews.some((r) => r.tourId === booking.tourId && r.userId === user.uid)
+              );
 
               return (
                 <AnimatedSection key={booking.id} delay={Math.min(i * 0.05, 0.25)}>
@@ -524,6 +532,28 @@ export default function MyBookings() {
                               <FiCalendar className="w-3.5 h-3.5" />
                               <span>{isAr ? 'التقويم' : '.ics'}</span>
                             </button>
+                          )}
+
+                          {status === 'completed' && (
+                            <Link
+                              to={`/bookings/${booking.id}#review`}
+                              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-colors ${
+                                hasReviewedTour
+                                  ? 'bg-secondary-soft text-secondary border border-secondary/20'
+                                  : 'bg-brand-soft text-brand border border-brand/25 hover:bg-brand hover:text-brand-fg'
+                              }`}
+                            >
+                              <FiStar className="w-3.5 h-3.5" />
+                              <span>
+                                {hasReviewedTour
+                                  ? isAr
+                                    ? 'تم التقييم ✓'
+                                    : 'Reviewed ✓'
+                                  : isAr
+                                  ? 'قيّم الرحلة'
+                                  : 'Rate & Review'}
+                              </span>
+                            </Link>
                           )}
 
                           {status === 'confirmed' && (

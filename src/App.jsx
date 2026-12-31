@@ -1,4 +1,4 @@
-import { useEffect, Suspense, lazy } from 'react';
+import { useEffect, lazy } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { useAuthStore } from '@core/stores/authStore';
@@ -7,7 +7,6 @@ import { useCurrencyStore } from '@core/stores/currencyStore';
 import { useThemeStore } from '@core/stores/themeStore';
 import Layout from '@shared/components/Layout';
 import ErrorBoundary from '@shared/components/ErrorBoundary';
-import { PageLoader } from '@shared/components/Loading';
 import { ProtectedRoute, AdminRoute, GuestRoute } from '@shared/components/RouteGuards';
 
 // Lazy-loaded feature pages for optimal code splitting
@@ -72,8 +71,7 @@ export default function App() {
                   },
           }}
         />
-        <Suspense fallback={<PageLoader />}>
-          <Routes>
+        <Routes>
             <Route element={<Layout />}>
               <Route path="/" element={<Home />} />
               <Route path="/tours" element={<Tours />} />
@@ -155,8 +153,7 @@ export default function App() {
               {/* Catch-all 404 */}
               <Route path="*" element={<NotFound />} />
             </Route>
-          </Routes>
-        </Suspense>
+        </Routes>
       </BrowserRouter>
     </ErrorBoundary>
   );

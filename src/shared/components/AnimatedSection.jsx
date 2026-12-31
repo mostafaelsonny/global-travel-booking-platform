@@ -32,10 +32,10 @@ export default function AnimatedSection({
   children,
   variant = 'fadeUp',
   delay = 0,
-  duration = 0.6,
+  duration = 0.5,
   className = '',
   once = true,
-  threshold = 0.2,
+  threshold = 'some',
 }) {
   const ref = useRef(null);
   const isInView = useInView(ref, { once, amount: threshold });
